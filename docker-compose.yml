@@ -26,4 +26,8 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: ${PWD}/chore_data
+      device: ${PWD}/chore_data    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

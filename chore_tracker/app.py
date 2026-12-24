@@ -7,11 +7,10 @@ import os
 try:
     from config import *
 except ImportError:
-    # Fallback defaults
-    SECRET_KEY = 'fallback-secret-key'
-    DEBUG = True
-    POINTS_PER_MINUTE = 10
-    DAILY_BONUS_POINTS = 20
+    SECRET_KEY = os.environ.get('SECRET_KEY', 'fallback-secret-key-change-me')
+    DEBUG = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
+    POINTS_PER_MINUTE = int(os.environ.get('POINTS_PER_MINUTE', '10'))
+    DAILY_BONUS_POINTS = int(os.environ.get('DAILY_BONUS_POINTS', '20'))
 
 app = Flask(__name__)
 
@@ -55,30 +54,22 @@ class UserSettings(db.Model):
     daily_bonus_points = db.Column(db.Integer, default=20)  # Daily login bonus
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
-# Initialize database and default data
-@app.before_request
-def create_tables():
-    # Check if tables exist, create them if not
-    try:
-        db.create_all()
-        # Create default settings if none exist
-        if not UserSettings.query.first():
-            settings = UserSettings()
-            db.session.add(settings)
-            db.session.commit()
-    except Exception as e:
-        # If there's an error (like tables don't exist yet), create them
-        db.create_all()
-        if not UserSettings.query.first():
-            settings = UserSettings()
-            db.session.add(settings)
-            db.session.commit()
+# Initialize database once at startup, not per request
+with app.app_context():
+    db.create_all()
+    if not UserSettings.query.first():
+        settings = UserSettings(points_per_minute=POINTS_PER_MINUTE, daily_bonus_points=DAILY_BONUS_POINTS)
+        db.session.add(settings)
+        db.session.commit()
+
+def get_total_points():
+    return sum(completion.chore.points_value for completion in ChoreCompletion.query.all())
 
 # Routes
 @app.route('/')
 def index():
     settings = UserSettings.query.first()
-    total_points = sum(completion.chore.points_value for completion in ChoreCompletion.query.all())
+    total_points = get_total_points()
     available_minutes = total_points // settings.points_per_minute
     
     # Get recent completions
@@ -111,7 +102,7 @@ def complete_chore(chore_id):
 @app.route('/gaming')
 def gaming():
     settings = UserSettings.query.first()
-    total_points = sum(completion.chore.points_value for completion in ChoreCompletion.query.all())
+    total_points = get_total_points()
     available_minutes = total_points // settings.points_per_minute
     
     active_session = GamingSession.query.filter_by(is_active=True).first()
@@ -124,10 +115,10 @@ def gaming():
 
 @app.route('/start_gaming', methods=['POST'])
 def start_gaming():
-    minutes_requested = int(request.form.get('minutes', 0))
+    minutes_requested = validate_positive_int(request.form.get('minutes', 0), 0)
     
     settings = UserSettings.query.first()
-    total_points = sum(completion.chore.points_value for completion in ChoreCompletion.query.all())
+    total_points = get_total_points()
     max_available_minutes = total_points // settings.points_per_minute
     
     if minutes_requested > max_available_minutes:
@@ -162,7 +153,7 @@ def admin():
 def add_chore():
     name = request.form.get('name')
     description = request.form.get('description', '')
-    points_value = int(request.form.get('points_value', 10))
+    points_value = validate_positive_int(request.form.get('points_value', 10), 10)
     
     if name:
         chore = Chore(name=name, description=description, points_value=points_value)
@@ -174,7 +165,7 @@ def add_chore():
 
 @app.route('/api/points')
 def api_points():
-    total_points = sum(completion.chore.points_value for completion in ChoreCompletion.query.all())
+    total_points = get_total_points()
     settings = UserSettings.query.first()
     available_minutes = total_points // settings.points_per_minute
     
@@ -190,3 +181,13 @@ if __name__ == '__main__':
     debug = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
     
     app.run(host=host, port=port, debug=debug)
+
+# Basic input validation helper
+from flask import abort
+
+def validate_positive_int(value, default=0):
+    try:
+        v = int(value)
+        return v if v > 0 else default
+    except (ValueError, TypeError):
+        return default
