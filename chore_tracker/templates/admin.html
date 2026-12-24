@@ -175,14 +175,15 @@
                 </h5>
             </div>
             <div class="card-body">
-                <form>
+                <form action="{{ url_for('save_settings') }}" method="post">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-4">
                         <label for="points_per_minute" class="form-label">
                             <i class="fas fa-coins me-2"></i>Points per Minute:
                         </label>
                         <input type="number" class="form-control bg-dark border-secondary text-light" 
-                               id="points_per_minute" 
-                               value="{{ settings.points_per_minute }}" min="1">
+                               id="points_per_minute" name="points_per_minute"
+                               value="{{ settings.points_per_minute }}" min="1" required>
                         <div class="form-text text-muted">
                             <i class="fas fa-info-circle me-1"></i>
                             How many points needed for 1 minute of gaming
@@ -193,8 +194,8 @@
                             <i class="fas fa-gift me-2"></i>Daily Bonus Points:
                         </label>
                         <input type="number" class="form-control bg-dark border-secondary text-light" 
-                               id="daily_bonus" 
-                               value="{{ settings.daily_bonus_points }}" min="0">
+                               id="daily_bonus" name="daily_bonus_points"
+                               value="{{ settings.daily_bonus_points }}" min="0" required>
                         <div class="form-text text-muted">
                             <i class="fas fa-info-circle me-1"></i>
                             Bonus points for daily login
@@ -337,29 +338,6 @@
 {% block scripts %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    // Settings form handler
-    const settingsForm = document.querySelector('form');
-    if (settingsForm) {
-        settingsForm.addEventListener('submit', function(e) {
-            e.preventDefault();
-            // Add AJAX handler here for settings save
-            const alertDiv = document.createElement('div');
-            alertDiv.className = 'alert alert-success alert-dismissible fade show mt-3';
-            alertDiv.innerHTML = `
-                <i class="fas fa-check-circle me-2"></i>
-                Settings saved successfully!
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            `;
-            settingsForm.appendChild(alertDiv);
-            
-            // Show system info modal as feedback
-            setTimeout(() => {
-                const systemModal = new bootstrap.Modal(document.getElementById('systemInfoModal'));
-                systemModal.show();
-            }, 1000);
-        });
-    }
-    
     // Form validation
     (function() {
         'use strict';

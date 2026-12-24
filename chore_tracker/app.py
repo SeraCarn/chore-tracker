@@ -1,7 +1,7 @@
 import hmac
 import math
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from flask import (Flask, flash, jsonify, redirect, render_template, request,
                    session, url_for)
@@ -10,6 +10,7 @@ from flask_limiter.util import get_remote_address
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from sqlalchemy import func, inspect, text
+from sqlalchemy.exc import IntegrityError
 
 # Import config
 try:  # imported as a package (gunicorn wsgi:app, tests)
@@ -144,6 +145,13 @@ class UserSettings(db.Model):
     created_at = db.Column(db.DateTime, default=utcnow)
 
 
+class DailyBonus(db.Model):
+    """One row per calendar day on which the daily bonus was awarded."""
+    id = db.Column(db.Integer, primary_key=True)
+    awarded_on = db.Column(db.Date, nullable=False, unique=True)
+    points = db.Column(db.Integer, nullable=False, default=0)
+
+
 def ensure_schema():
     """Additive, idempotent column upgrades for databases created by older builds.
 
@@ -202,21 +210,22 @@ def points_rate(settings=None):
 def points_summary(settings=None):
     """The single source of truth for the points economy.
 
-    earned    = points value of every completed chore
+    earned    = points value of every completed chore + daily bonuses awarded
     spent     = gaming session charges, net of refunds for unused minutes
     available = earned - spent (floored at 0 so legacy data cannot go negative)
     """
     settings = settings or get_settings()
     rate = points_rate(settings)
 
-    earned = db.session.query(func.coalesce(func.sum(Chore.points_value), 0)) \
+    chore_points = db.session.query(func.coalesce(func.sum(Chore.points_value), 0)) \
         .join(ChoreCompletion, ChoreCompletion.chore_id == Chore.id) \
         .scalar() or 0
+    bonus_points = db.session.query(func.coalesce(func.sum(DailyBonus.points), 0)).scalar() or 0
     spent = db.session.query(
         func.coalesce(func.sum(GamingSession.points_cost - GamingSession.points_refunded), 0)
     ).scalar() or 0
 
-    earned, spent = int(earned), int(spent)
+    earned, spent = int(chore_points) + int(bonus_points), int(spent)
     available = max(0, earned - spent)
     return {
         'earned': earned,
@@ -225,6 +234,34 @@ def points_summary(settings=None):
         'available_minutes': available // rate,
         'points_per_minute': rate,
     }
+
+
+def award_daily_bonus():
+    """Grant the daily login bonus once per calendar day. Returns points granted.
+
+    The date is the server's local date (set TZ to your zone for a sane rollover).
+    The unique index on awarded_on makes a duplicate insert harmless if two
+    workers race here.
+    """
+    settings = get_settings()
+    try:
+        points = max(0, int(settings.daily_bonus_points or 0))
+    except (TypeError, ValueError):
+        points = 0
+    if points <= 0:
+        return 0
+
+    today = date.today()
+    if DailyBonus.query.filter_by(awarded_on=today).first() is not None:
+        return 0
+
+    db.session.add(DailyBonus(awarded_on=today, points=points))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return 0
+    return points
 
 
 def get_total_points():
@@ -323,6 +360,9 @@ def logout():
 @app.route('/')
 def index():
     finalize_gaming_sessions()
+    bonus = award_daily_bonus()
+    if bonus:
+        flash(f'Daily bonus: +{bonus} points for signing in today!', 'success')
     summary = points_summary()
     recent_completions = ChoreCompletion.query.order_by(ChoreCompletion.completed_at.desc()).limit(10).all()
     active_session = GamingSession.query.filter_by(is_active=True).first()
@@ -430,6 +470,35 @@ def admin():
     chores = Chore.query.all()
     settings = get_settings()
     return render_template('admin.html', chores=chores, settings=settings)
+
+
+@app.route('/settings', methods=['POST'])
+@limiter.limit('30 per minute')
+def save_settings():
+    """Persist the admin settings form (points-per-minute, daily bonus)."""
+    settings = get_settings()
+
+    try:
+        rate = int(request.form.get('points_per_minute', ''))
+    except (TypeError, ValueError):
+        rate = None
+    try:
+        bonus = int(request.form.get('daily_bonus_points', ''))
+    except (TypeError, ValueError):
+        bonus = None
+
+    if rate is None or rate < 1:
+        flash('Points per minute must be a whole number of 1 or more.', 'error')
+        return redirect(url_for('admin'))
+    if bonus is None or bonus < 0:
+        flash('Daily bonus must be a whole number of 0 or more.', 'error')
+        return redirect(url_for('admin'))
+
+    settings.points_per_minute = rate
+    settings.daily_bonus_points = bonus
+    db.session.commit()
+    flash(f'Settings saved — {rate} points per minute, {bonus} daily bonus points.', 'success')
+    return redirect(url_for('admin'))
 
 
 @app.route('/add_chore', methods=['POST'])
