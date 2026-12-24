@@ -11,7 +11,7 @@ services:
     environment:
       - FLASK_ENV=production
       - FLASK_DEBUG=False
-      - DATABASE_URL=sqlite:///data/chore_tracker.db
+      - DATABASE_URL=sqlite:////app/data/chore_tracker.db
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/"]

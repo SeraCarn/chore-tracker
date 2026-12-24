@@ -14,11 +14,33 @@ except ImportError:
 
 app = Flask(__name__)
 
-# Configuration - allow database URL override for Docker
-database_url = os.environ.get('DATABASE_URL', 'sqlite:///chore_tracker.db')
+
+def resolve_database_url():
+    """Return the SQLAlchemy URI and make sure its on-disk parent exists.
+
+    Flask-SQLAlchemy 3 resolves *relative* SQLite URIs against
+    ``app.instance_path`` (not the CWD), so a relative DATABASE_URL such as
+    ``sqlite:///data/chore_tracker.db`` silently points at
+    ``<instance_path>/data/...``. We normalise that here and create the parent
+    directory, so a container starts against an empty volume instead of dying
+    with "unable to open database file" during ``db.create_all()``.
+    """
+    url = os.environ.get('DATABASE_URL')
+    if not url:
+        url = 'sqlite:///' + os.path.join(app.instance_path, 'chore_tracker.db')
+
+    if url.startswith('sqlite:///') and not url.endswith(':memory:'):
+        path = url[len('sqlite:///'):]
+        if not os.path.isabs(path):
+            path = os.path.join(app.instance_path, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return 'sqlite:///' + path
+
+    return url
+
 
 app.config['SECRET_KEY'] = SECRET_KEY
-app.config['SQLALCHEMY_DATABASE_URI'] = database_url
+app.config['SQLALCHEMY_DATABASE_URI'] = resolve_database_url()
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['DEBUG'] = DEBUG
 
