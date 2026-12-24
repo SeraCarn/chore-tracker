@@ -125,6 +125,7 @@
                             </small>
                         </div>
                         <form action="/end_gaming/{{ active_session.id }}" method="post">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-danger btn-lg completion-modal-btn">
                                 <i class="fas fa-stop me-2"></i>End Session
                             </button>

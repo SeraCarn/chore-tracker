@@ -34,6 +34,12 @@ if [ -z "${SECRET_KEY:-}" ]; then
     echo "⚠️  SECRET_KEY not set — generated an ephemeral dev key for this run"
 fi
 
+# Local dev: the login gate needs a password outside debug mode
+if [ -z "${APP_PASSWORD:-}" ]; then
+    export APP_PASSWORD="dev"
+    echo "🔑 APP_PASSWORD not set — using dev login password: dev"
+fi
+
 # Check if database exists, if not run setup
 if [ ! -f "chore_tracker.db" ]; then
     echo "⚙️  Setting up database and default data..."

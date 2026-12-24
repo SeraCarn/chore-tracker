@@ -19,6 +19,12 @@ if [ -z "${SECRET_KEY:-}" ]; then
     echo "⚠️  SECRET_KEY not set — generated an ephemeral dev key for this run"
 fi
 
+# Local dev: the login gate needs a password outside debug mode
+if [ -z "${APP_PASSWORD:-}" ]; then
+    export APP_PASSWORD="dev"
+    echo "🔑 APP_PASSWORD not set — using dev login password: dev"
+fi
+
 # Start the app
 echo "📱 Enhanced app starting at http://localhost:5000"
 echo "🎯 Features: Neon glow effects, animations, gaming theme"

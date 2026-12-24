@@ -31,9 +31,21 @@ if not SECRET_KEY:
             'print(secrets.token_hex(32))").'
         )
 
+# Shared password for the login gate. Required in production; left unset only
+# when DEBUG is on (local development runs without a login).
+APP_PASSWORD = os.environ.get('APP_PASSWORD')
+if not APP_PASSWORD and not DEBUG:
+    raise RuntimeError(
+        'APP_PASSWORD is not set. Export APP_PASSWORD before starting the app '
+        '(the password required to log in).'
+    )
+
 # Points System
 POINTS_PER_MINUTE = int(os.environ.get('POINTS_PER_MINUTE', '10'))  # How many points needed for 1 minute of gaming
 DAILY_BONUS_POINTS = int(os.environ.get('DAILY_BONUS_POINTS', '20'))  # Bonus points for daily login
+
+# Mark the session cookie Secure — only enable when the app is served over HTTPS
+SESSION_COOKIE_SECURE = _env_bool('SESSION_COOKIE_SECURE', False)
 
 # Default Chores
 DEFAULT_CHORES = [
