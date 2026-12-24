@@ -27,6 +27,12 @@ fi
 echo "📦 Activating virtual environment..."
 source venv/bin/activate
 
+# Local dev: provide a throwaway session key if the environment has none
+if [ -z "${SECRET_KEY:-}" ]; then
+    export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+    echo "⚠️  SECRET_KEY not set — generated an ephemeral dev key for this run"
+fi
+
 # Check if database exists, if not run setup
 if [ ! -f "chore_tracker.db" ]; then
     echo "⚙️  Setting up database and default data..."

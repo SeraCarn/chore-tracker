@@ -4,13 +4,10 @@ from datetime import datetime, timedelta
 import os
 
 # Import config
-try:
-    from config import *
-except ImportError:
-    SECRET_KEY = os.environ.get('SECRET_KEY', 'fallback-secret-key-change-me')
-    DEBUG = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
-    POINTS_PER_MINUTE = int(os.environ.get('POINTS_PER_MINUTE', '10'))
-    DAILY_BONUS_POINTS = int(os.environ.get('DAILY_BONUS_POINTS', '20'))
+try:  # imported as a package (gunicorn wsgi:app, tests)
+    from .config import SECRET_KEY, DEBUG, POINTS_PER_MINUTE, DAILY_BONUS_POINTS
+except ImportError:  # run as a script (python app.py)
+    from config import SECRET_KEY, DEBUG, POINTS_PER_MINUTE, DAILY_BONUS_POINTS
 
 app = Flask(__name__)
 

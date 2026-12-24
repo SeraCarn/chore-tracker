@@ -1,8 +1,39 @@
-# Chore Tracker Configuration
+"""Application configuration.
+
+Every setting can be overridden with an environment variable (see .env.example).
+In production (FLASK_DEBUG unset/false) SECRET_KEY is mandatory: the app refuses
+to start rather than falling back to a public default.
+"""
+
+import os
+
+
+def _env_bool(name, default=False):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+# Debug mode — exposes the Werkzeug debugger, never enable in production.
+DEBUG = _env_bool('FLASK_DEBUG', False)
+
+# Session signing key. Required in production; when DEBUG is on a fixed
+# dev-only key is used so `FLASK_DEBUG=true python app.py` still works.
+SECRET_KEY = os.environ.get('SECRET_KEY')
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'dev-only-insecure-secret-key'
+    else:
+        raise RuntimeError(
+            'SECRET_KEY is not set. Export SECRET_KEY before starting the app '
+            '(generate one with: python -c "import secrets; '
+            'print(secrets.token_hex(32))").'
+        )
 
 # Points System
-POINTS_PER_MINUTE = 10  # How many points needed for 1 minute of gaming
-DAILY_BONUS_POINTS = 20  # Bonus points for daily login
+POINTS_PER_MINUTE = int(os.environ.get('POINTS_PER_MINUTE', '10'))  # How many points needed for 1 minute of gaming
+DAILY_BONUS_POINTS = int(os.environ.get('DAILY_BONUS_POINTS', '20'))  # Bonus points for daily login
 
 # Default Chores
 DEFAULT_CHORES = [
@@ -17,7 +48,3 @@ DEFAULT_CHORES = [
     {"name": "Clean Room", "description": "Tidy up your bedroom", "points": 15},
     {"name": "Help with Dinner", "description": "Help prepare or clean up dinner", "points": 10},
 ]
-
-# App Settings
-SECRET_KEY = 'your-secret-key-change-this-in-production'
-DEBUG = True
