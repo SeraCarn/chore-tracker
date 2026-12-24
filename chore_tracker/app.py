@@ -1,6 +1,7 @@
 import hmac
+import math
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from flask import (Flask, flash, jsonify, redirect, render_template, request,
                    session, url_for)
@@ -8,6 +9,7 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFError, CSRFProtect
+from sqlalchemy import func, inspect, text
 
 # Import config
 try:  # imported as a package (gunicorn wsgi:app, tests)
@@ -18,6 +20,20 @@ except ImportError:  # run as a script (python app.py)
                         POINTS_PER_MINUTE, SECRET_KEY, SESSION_COOKIE_SECURE)
 
 app = Flask(__name__)
+
+
+def utcnow():
+    """Naive UTC 'now' — the database stores naive UTC datetimes."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def validate_positive_int(value, default=0):
+    """Parse an int from form input; anything invalid or <= 0 becomes ``default``."""
+    try:
+        parsed = int(value)
+        return parsed if parsed > 0 else default
+    except (ValueError, TypeError):
+        return default
 
 
 def resolve_database_url():
@@ -63,6 +79,7 @@ csrf = CSRFProtect(app)
 limiter = Limiter(get_remote_address, app=app, storage_uri='memory://',
                   default_limits=['600 per minute'])
 
+
 # Models
 class Chore(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -70,39 +87,195 @@ class Chore(db.Model):
     description = db.Column(db.Text)
     points_value = db.Column(db.Integer, default=10)
     is_active = db.Column(db.Boolean, default=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utcnow)
+
 
 class ChoreCompletion(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     chore_id = db.Column(db.Integer, db.ForeignKey('chore.id'), nullable=False)
-    completed_at = db.Column(db.DateTime, default=datetime.utcnow)
+    completed_at = db.Column(db.DateTime, default=utcnow)
     notes = db.Column(db.Text)
-    
+
     chore = db.relationship('Chore', backref=db.backref('completions', lazy=True))
+
 
 class GamingSession(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     duration_minutes = db.Column(db.Integer, nullable=False)
-    started_at = db.Column(db.DateTime, default=datetime.utcnow)
+    started_at = db.Column(db.DateTime, default=utcnow)
     ended_at = db.Column(db.DateTime)
     is_active = db.Column(db.Boolean, default=False)
+    # Points are charged up-front for the booked minutes; unused minutes are
+    # refunded when the session is ended early.
+    points_cost = db.Column(db.Integer, nullable=False, default=0)
+    points_refunded = db.Column(db.Integer, nullable=False, default=0)
+
+    @property
+    def points_spent(self):
+        """Net cost of this session after any refund."""
+        return max(0, (self.points_cost or 0) - (self.points_refunded or 0))
+
+    @property
+    def used_minutes(self):
+        """Minutes actually played so far (rounded up), capped at the booking."""
+        end = self.ended_at or utcnow()
+        return used_minutes_between(self.started_at, end, self.duration_minutes or 0)
+
+    @property
+    def remaining_minutes(self):
+        """Minutes still available on an active session."""
+        if not self.is_active or not self.started_at:
+            return 0
+        elapsed = (utcnow() - self.started_at).total_seconds() / 60.0
+        return max(0, math.ceil((self.duration_minutes or 0) - elapsed))
+
+    @property
+    def ends_at(self):
+        """When the booked time runs out."""
+        if not self.started_at:
+            return None
+        return self.started_at + timedelta(minutes=self.duration_minutes or 0)
+
 
 class UserSettings(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     points_per_minute = db.Column(db.Integer, default=1)  # How many points needed for 1 minute of gaming
     daily_bonus_points = db.Column(db.Integer, default=20)  # Daily login bonus
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utcnow)
+
+
+def ensure_schema():
+    """Additive, idempotent column upgrades for databases created by older builds.
+
+    ``db.create_all()`` never alters an existing table, so new columns have to be
+    added explicitly. Each step is guarded by a column check, so this is safe to
+    run on every start.
+    """
+    inspector = inspect(db.engine)
+    if 'gaming_session' not in inspector.get_table_names():
+        return
+    have = {column['name'] for column in inspector.get_columns('gaming_session')}
+    wanted = {
+        'points_cost': 'ALTER TABLE gaming_session ADD COLUMN points_cost INTEGER NOT NULL DEFAULT 0',
+        'points_refunded': 'ALTER TABLE gaming_session ADD COLUMN points_refunded INTEGER NOT NULL DEFAULT 0',
+    }
+    with db.engine.begin() as conn:
+        for column, ddl in wanted.items():
+            if column not in have:
+                conn.execute(text(ddl))
+
 
 # Initialize database once at startup, not per request
 with app.app_context():
     db.create_all()
+    ensure_schema()
     if not UserSettings.query.first():
         settings = UserSettings(points_per_minute=POINTS_PER_MINUTE, daily_bonus_points=DAILY_BONUS_POINTS)
         db.session.add(settings)
         db.session.commit()
 
+
+# --------------------------------------------------------------------------
+# Points economy
+# --------------------------------------------------------------------------
+
+def get_settings():
+    """Return the single settings row, creating it if the table is empty."""
+    settings = UserSettings.query.first()
+    if settings is None:
+        settings = UserSettings(points_per_minute=POINTS_PER_MINUTE,
+                                daily_bonus_points=DAILY_BONUS_POINTS)
+        db.session.add(settings)
+        db.session.commit()
+    return settings
+
+
+def points_rate(settings=None):
+    """Points-per-minute never comes back as 0, whatever is stored."""
+    settings = settings or get_settings()
+    try:
+        return max(1, int(settings.points_per_minute or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def points_summary(settings=None):
+    """The single source of truth for the points economy.
+
+    earned    = points value of every completed chore
+    spent     = gaming session charges, net of refunds for unused minutes
+    available = earned - spent (floored at 0 so legacy data cannot go negative)
+    """
+    settings = settings or get_settings()
+    rate = points_rate(settings)
+
+    earned = db.session.query(func.coalesce(func.sum(Chore.points_value), 0)) \
+        .join(ChoreCompletion, ChoreCompletion.chore_id == Chore.id) \
+        .scalar() or 0
+    spent = db.session.query(
+        func.coalesce(func.sum(GamingSession.points_cost - GamingSession.points_refunded), 0)
+    ).scalar() or 0
+
+    earned, spent = int(earned), int(spent)
+    available = max(0, earned - spent)
+    return {
+        'earned': earned,
+        'spent': spent,
+        'available_points': available,
+        'available_minutes': available // rate,
+        'points_per_minute': rate,
+    }
+
+
 def get_total_points():
-    return sum(completion.chore.points_value for completion in ChoreCompletion.query.all())
+    """Available (spendable) points — kept as the name older callers import."""
+    return points_summary()['available_points']
+
+
+def used_minutes_between(started_at, ended_at, cap):
+    """Whole minutes elapsed between two naive-UTC datetimes, rounded up, capped."""
+    if not started_at:
+        return cap
+    seconds = (ended_at - started_at).total_seconds()
+    if seconds <= 0:
+        return 0
+    return max(0, min(cap, math.ceil(seconds / 60)))
+
+
+def finalize_gaming_sessions(now=None):
+    """Close active sessions whose booked time has fully elapsed.
+
+    Called from every page that shows session state, so a session that runs to
+    its full length flips to inactive without anyone pressing the button.
+    """
+    now = now or utcnow()
+    expired = 0
+    for gaming_session in GamingSession.query.filter_by(is_active=True).all():
+        if gaming_session.started_at is None:
+            gaming_session.started_at = now
+            continue
+        ends_at = gaming_session.started_at + timedelta(minutes=gaming_session.duration_minutes or 0)
+        if now >= ends_at:
+            gaming_session.ended_at = ends_at
+            gaming_session.is_active = False
+            gaming_session.points_refunded = 0  # ran the clock out — nothing to refund
+            expired += 1
+    if expired:
+        db.session.commit()
+    return expired
+
+
+def finish_gaming_session(gaming_session, now=None):
+    """End an active session early. Returns (minutes_used, points_refunded)."""
+    now = now or utcnow()
+    booked = gaming_session.duration_minutes or 0
+    rate = gaming_session.points_cost // booked if booked else 0
+    used = used_minutes_between(gaming_session.started_at, now, booked)
+    refund = max(0, (booked - used) * rate)
+    gaming_session.ended_at = now
+    gaming_session.is_active = False
+    gaming_session.points_refunded = refund
+    return used, refund
 
 
 # Authentication — a single shared password (APP_PASSWORD) gates the whole app.
@@ -149,26 +322,26 @@ def logout():
 # Routes
 @app.route('/')
 def index():
-    settings = UserSettings.query.first()
-    total_points = get_total_points()
-    available_minutes = total_points // settings.points_per_minute
-    
-    # Get recent completions
+    finalize_gaming_sessions()
+    summary = points_summary()
     recent_completions = ChoreCompletion.query.order_by(ChoreCompletion.completed_at.desc()).limit(10).all()
-    
-    # Get active gaming session
     active_session = GamingSession.query.filter_by(is_active=True).first()
-    
-    return render_template('index.html', 
-                         total_points=total_points,
-                         available_minutes=available_minutes,
-                         recent_completions=recent_completions,
-                         active_session=active_session)
+    return render_template('index.html',
+                           total_points=summary['available_points'],
+                           earned_points=summary['earned'],
+                           spent_points=summary['spent'],
+                           available_points=summary['available_points'],
+                           available_minutes=summary['available_minutes'],
+                           points_per_minute=summary['points_per_minute'],
+                           recent_completions=recent_completions,
+                           active_session=active_session)
+
 
 @app.route('/chores')
 def chores():
     chores = Chore.query.filter_by(is_active=True).all()
     return render_template('chores.html', chores=chores)
+
 
 @app.route('/complete_chore/<int:chore_id>', methods=['POST'])
 @limiter.limit('60 per minute')
@@ -177,76 +350,105 @@ def complete_chore(chore_id):
     completion = ChoreCompletion(chore_id=chore_id, notes=request.form.get('notes', ''))
     db.session.add(completion)
     db.session.commit()
-    
+
     flash(f'Great job! You earned {chore.points_value} points for completing "{chore.name}"', 'success')
     return redirect(url_for('index'))
 
+
 @app.route('/gaming')
 def gaming():
-    settings = UserSettings.query.first()
-    total_points = get_total_points()
-    available_minutes = total_points // settings.points_per_minute
-    
+    finalize_gaming_sessions()
+    summary = points_summary()
     active_session = GamingSession.query.filter_by(is_active=True).first()
-    recent_sessions = GamingSession.query.filter_by(is_active=False).order_by(GamingSession.ended_at.desc()).limit(10).all()
-    
-    return render_template('gaming.html', 
-                         available_minutes=available_minutes,
-                         active_session=active_session,
-                         recent_sessions=recent_sessions)
+    recent_sessions = GamingSession.query.filter_by(is_active=False) \
+        .order_by(GamingSession.ended_at.desc()).limit(10).all()
+    return render_template('gaming.html',
+                           total_points=summary['available_points'],
+                           available_points=summary['available_points'],
+                           available_minutes=summary['available_minutes'],
+                           points_per_minute=summary['points_per_minute'],
+                           active_session=active_session,
+                           recent_sessions=recent_sessions)
+
 
 @app.route('/start_gaming', methods=['POST'])
 @limiter.limit('30 per minute')
 def start_gaming():
-    minutes_requested = validate_positive_int(request.form.get('minutes', 0), 0)
-    
-    settings = UserSettings.query.first()
-    total_points = get_total_points()
-    max_available_minutes = total_points // settings.points_per_minute
-    
-    if minutes_requested > max_available_minutes:
-        flash(f'Not enough points! You need {minutes_requested * settings.points_per_minute} points but only have {total_points}', 'error')
+    now = utcnow()
+    finalize_gaming_sessions(now)
+    summary = points_summary()
+    rate = summary['points_per_minute']
+
+    minutes_requested = validate_positive_int(request.form.get('minutes'), 0)
+    if minutes_requested < 1:
+        flash('Pick at least one minute of gaming time.', 'error')
         return redirect(url_for('gaming'))
-    
-    # Deduct points (we'll track this separately)
-    gaming_session = GamingSession(duration_minutes=minutes_requested, is_active=True)
+
+    active = GamingSession.query.filter_by(is_active=True).first()
+    if active is not None:
+        flash('A gaming session is already running — end it before starting another.', 'error')
+        return redirect(url_for('gaming'))
+
+    if minutes_requested > summary['available_minutes']:
+        flash(f'Not enough points: {minutes_requested} minutes costs '
+              f'{minutes_requested * rate} points but you have {summary["available_points"]}.', 'error')
+        return redirect(url_for('gaming'))
+
+    cost = minutes_requested * rate
+    gaming_session = GamingSession(duration_minutes=minutes_requested, points_cost=cost,
+                                   is_active=True, started_at=now)
     db.session.add(gaming_session)
     db.session.commit()
-    
-    flash(f'Gaming session started! You have {minutes_requested} minutes available', 'success')
+
+    flash(f'Gaming session started: {minutes_requested} minutes for {cost} points.', 'success')
     return redirect(url_for('gaming'))
+
 
 @app.route('/end_gaming/<int:session_id>', methods=['POST'])
 @limiter.limit('30 per minute')
 def end_gaming(session_id):
+    now = utcnow()
+    finalize_gaming_sessions(now)
     gaming_session = GamingSession.query.get_or_404(session_id)
-    gaming_session.ended_at = datetime.utcnow()
-    gaming_session.is_active = False
+    if not gaming_session.is_active:
+        flash('That gaming session has already ended.', 'error')
+        return redirect(url_for('gaming'))
+
+    used, refund = finish_gaming_session(gaming_session, now)
     db.session.commit()
-    
-    flash('Gaming session ended successfully!', 'success')
+
+    if refund:
+        flash(f'Session ended — {used} of {gaming_session.duration_minutes} minutes used, '
+              f'{refund} points refunded.', 'success')
+    else:
+        flash(f'Session ended — {used} minutes used.', 'success')
     return redirect(url_for('gaming'))
+
 
 @app.route('/admin')
 def admin():
     chores = Chore.query.all()
-    settings = UserSettings.query.first()
+    settings = get_settings()
     return render_template('admin.html', chores=chores, settings=settings)
+
 
 @app.route('/add_chore', methods=['POST'])
 @limiter.limit('30 per minute')
 def add_chore():
-    name = request.form.get('name')
+    name = (request.form.get('name') or '').strip()
     description = request.form.get('description', '')
     points_value = validate_positive_int(request.form.get('points_value', 10), 10)
-    
+
     if name:
         chore = Chore(name=name, description=description, points_value=points_value)
         db.session.add(chore)
         db.session.commit()
         flash('Chore added successfully!', 'success')
-    
+    else:
+        flash('A chore needs a name.', 'error')
+
     return redirect(url_for('admin'))
+
 
 @app.route('/healthz')
 def healthz():
@@ -256,14 +458,16 @@ def healthz():
 
 @app.route('/api/points')
 def api_points():
-    total_points = get_total_points()
-    settings = UserSettings.query.first()
-    available_minutes = total_points // settings.points_per_minute
-    
+    finalize_gaming_sessions()
+    summary = points_summary()
     return jsonify({
-        'total_points': total_points,
-        'available_minutes': available_minutes
+        'total_points': summary['available_points'],  # legacy key used by the dashboard JS
+        'available_points': summary['available_points'],
+        'available_minutes': summary['available_minutes'],
+        'earned_points': summary['earned'],
+        'spent_points': summary['spent'],
     })
+
 
 @app.errorhandler(CSRFError)
 def handle_csrf_error(error):
@@ -277,13 +481,5 @@ if __name__ == '__main__':
     host = os.environ.get('FLASK_RUN_HOST', '0.0.0.0')
     port = int(os.environ.get('FLASK_RUN_PORT', 5000))
     debug = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
-    
-    app.run(host=host, port=port, debug=debug)
 
-# Basic input validation helper
-def validate_positive_int(value, default=0):
-    try:
-        v = int(value)
-        return v if v > 0 else default
-    except (ValueError, TypeError):
-        return default
+    app.run(host=host, port=port, debug=debug)

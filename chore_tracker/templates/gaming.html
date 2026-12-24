@@ -19,7 +19,7 @@
                 <div class="mb-2">
                     <i class="fas fa-coins game-controller-icon"></i>
                 </div>
-                <h5 class="text-glow">{{ available_minutes * 10 }}</h5>
+                <h5 class="text-glow">{{ available_points }}</h5>
                 <p class="text-muted">Total Points</p>
             </div>
         </div>
@@ -43,7 +43,7 @@
                                     <i class="fas fa-trophy"></i>
                                 </div>
                                 <h6 class="card-title">Available Points</h6>
-                                <h3 class="mb-0">{{ available_minutes * 10 }}</h3>
+                                <h3 class="mb-0">{{ available_points }}</h3>
                             </div>
                         </div>
                     </div>
@@ -66,11 +66,18 @@
                         <label for="minutes" class="form-label">
                             <i class="fas fa-sliders-h me-2"></i>Minutes to Play:
                         </label>
-                        <input type="range" class="form-range range-lg" id="minutesSlider" name="minutes" 
-                               min="5" max="{{ available_minutes }}" step="5" value="30">
+                        {% set slider_min = 5 if available_minutes >= 5 else 1 %}
+                        {% set slider_step = 5 if available_minutes >= 5 else 1 %}
+                        {% if available_minutes > 0 %}
+                            {% set default_minutes = [(([available_minutes, 30]|min) // slider_step * slider_step), slider_min]|max %}
+                        {% else %}
+                            {% set default_minutes = 0 %}
+                        {% endif %}
+                        <input type="range" class="form-range range-lg" id="minutesSlider" name="minutes"
+                               min="{{ slider_min }}" max="{{ available_minutes }}" step="{{ slider_step }}" value="{{ default_minutes }}">
                         <div class="d-flex justify-content-between text-muted">
-                            <small>5 minutes</small>
-                            <small id="minutesValue">30 minutes</small>
+                            <small>{{ slider_min }} minutes</small>
+                            <small id="minutesValue">{{ default_minutes }} minutes</small>
                             <small>{{ available_minutes }} minutes</small>
                         </div>
                     </div>
@@ -80,7 +87,7 @@
                             <div class="game-controller-icon mb-2">
                                 <i class="fas fa-calculator"></i>
                             </div>
-                            <p class="text-muted">Cost: <span id="pointsCost">300</span> points</p>
+                            <p class="text-muted">Cost: <span id="pointsCost">{{ default_minutes * points_per_minute }}</span> points</p>
                         </div>
                         <button type="submit" class="btn btn-success btn-lg btn-game" id="startGamingBtn" disabled>
                             <i class="fas fa-play me-3"></i>Start Gaming Session
@@ -106,8 +113,8 @@
                 <div class="game-controller-icon mb-3" style="font-size: 3rem;">
                     <i class="fas fa-game-console"></i>
                 </div>
-                <h2 class="text-glow mb-2">{{ active_session.duration_minutes }} minutes</h2>
-                <p class="lead text-muted">Ready to play</p>
+                <h2 class="text-glow mb-2">{{ active_session.remaining_minutes }} of {{ active_session.duration_minutes }} minutes left</h2>
+                <p class="lead text-muted">Ends at {{ active_session.ends_at.strftime('%H:%M') }}</p>
                 
                 <div class="row justify-content-center mb-4">
                     <div class="col-md-6">
@@ -120,9 +127,10 @@
                     </div>
                 </div>
                 
+                {% set elapsed_pct = ((active_session.used_minutes / active_session.duration_minutes * 100) if active_session.duration_minutes else 0) %}
                 <div class="progress mb-4">
                     <div class="progress-bar bg-success progress-bar-striped progress-bar-animated" 
-                         style="width: 100%" role="progressbar"></div>
+                         style="width: {{ [elapsed_pct, 100]|min|round|int }}%" role="progressbar"></div>
                 </div>
                 
                 <form action="/end_gaming/{{ active_session.id }}" method="post">
@@ -153,7 +161,7 @@
                                 </div>
                             </div>
                             <div class="flex-grow-1">
-                                <strong>{{ session.duration_minutes }} min</strong><br>
+                                <strong>{{ session.used_minutes }} of {{ session.duration_minutes }} min</strong><br>
                                 <small class="text-muted">{{ session.started_at.strftime('%m/%d %H:%M') }}</small>
                             </div>
                             <div>
@@ -277,7 +285,7 @@ document.addEventListener('DOMContentLoaded', function() {
     slider.addEventListener('input', function() {
         const minutes = parseInt(this.value);
         valueDisplay.textContent = minutes + ' minutes';
-        costDisplay.textContent = minutes * 10 + ' points';
+        costDisplay.textContent = minutes * {{ points_per_minute }} + ' points';
         startButton.disabled = minutes === 0;
         
         // Add visual feedback
