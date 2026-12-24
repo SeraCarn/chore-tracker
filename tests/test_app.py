@@ -19,11 +19,14 @@ os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(_TEST_DIR, "test.db")
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("APP_PASSWORD", "test-password")
 
+from sqlalchemy import create_engine, inspect, text  # noqa: E402
+
 from chore_tracker import app as app_module  # noqa: E402
 from chore_tracker.app import (  # noqa: E402
     Chore, ChoreCompletion, DailyBonus, GamingSession, UserSettings,
-    app, db, points_summary,
+    app, db, init_db, points_summary,
 )
+from chore_tracker.migrations import apply_migrations  # noqa: E402
 
 app.config["WTF_CSRF_ENABLED"] = False
 app.config["TESTING"] = True
@@ -356,6 +359,48 @@ class AuthTests(unittest.TestCase):
         self.client.post("/complete_chore/%d" % chore_id, data={"notes": "no token"})
         with app.app_context():
             self.assertEqual(ChoreCompletion.query.count(), 0)
+
+
+class MigrationTests(unittest.TestCase):
+    """apply_migrations upgrades a database created by an older build."""
+
+    def setUp(self):
+        self.engine = create_engine("sqlite:///" + os.path.join(_TEST_DIR, "legacy.db"))
+        with self.engine.begin() as conn:
+            for table in ("schema_migrations", "gaming_session", "chore_completion"):
+                conn.execute(text("DROP TABLE IF EXISTS %s" % table))
+            conn.execute(text(
+                "CREATE TABLE gaming_session (id INTEGER PRIMARY KEY, duration_minutes INTEGER NOT NULL, "
+                "started_at DATETIME, ended_at DATETIME, is_active BOOLEAN)"))
+            conn.execute(text(
+                "CREATE TABLE chore_completion (id INTEGER PRIMARY KEY, chore_id INTEGER NOT NULL, "
+                "completed_at DATETIME, notes TEXT)"))
+
+    def tearDown(self):
+        self.engine.dispose()
+
+    def test_old_database_gains_the_new_columns(self):
+        applied = apply_migrations(self.engine)
+        self.assertEqual(applied, ["0001_points_ledger", "0002_completion_points_snapshot"])
+        inspector = inspect(self.engine)
+        self.assertIn("points_cost", {c["name"] for c in inspector.get_columns("gaming_session")})
+        self.assertIn("points_refunded", {c["name"] for c in inspector.get_columns("gaming_session")})
+        self.assertIn("points_awarded", {c["name"] for c in inspector.get_columns("chore_completion")})
+
+    def test_migrations_are_recorded_and_idempotent(self):
+        apply_migrations(self.engine)
+        self.assertEqual(apply_migrations(self.engine), [])
+        with self.engine.connect() as conn:
+            names = {row[0] for row in conn.execute(text("SELECT name FROM schema_migrations"))}
+        self.assertEqual(names, {"0001_points_ledger", "0002_completion_points_snapshot"})
+
+    def test_init_db_is_idempotent(self):
+        with app.app_context():
+            db.drop_all()
+        init_db()
+        init_db()  # second call must not duplicate the settings row
+        with app.app_context():
+            self.assertEqual(UserSettings.query.count(), 1)
 
 
 if __name__ == "__main__":

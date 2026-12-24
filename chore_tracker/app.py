@@ -10,16 +10,18 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFError, CSRFProtect
-from sqlalchemy import func, inspect, text
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 # Import config
 try:  # imported as a package (gunicorn wsgi:app, tests)
     from .config import (APP_PASSWORD, DAILY_BONUS_POINTS, DEBUG,
                          POINTS_PER_MINUTE, SECRET_KEY, SESSION_COOKIE_SECURE)
+    from .migrations import apply_migrations
 except ImportError:  # run as a script (python app.py)
     from config import (APP_PASSWORD, DAILY_BONUS_POINTS, DEBUG,
                         POINTS_PER_MINUTE, SECRET_KEY, SESSION_COOKIE_SECURE)
+    from migrations import apply_migrations
 
 app = Flask(__name__)
 
@@ -178,42 +180,28 @@ class DailyBonus(db.Model):
     points = db.Column(db.Integer, nullable=False, default=0)
 
 
-def ensure_schema():
-    """Additive, idempotent column upgrades for databases created by older builds.
+def init_db():
+    """Create tables, apply schema migrations and seed the settings row.
 
-    ``db.create_all()`` never alters an existing table, so new columns have to be
-    added explicitly. Each step is guarded by a column check, so this is safe to
-    run on every start.
+    Deliberately explicit: importing this module does not touch the database.
+    Called from wsgi.py (gunicorn / flask CLI), from ``python app.py`` and from
+    the ``flask --app wsgi init-db`` command.
     """
-    inspector = inspect(db.engine)
-    tables = set(inspector.get_table_names())
-    wanted = {
-        'gaming_session': {
-            'points_cost': 'ALTER TABLE gaming_session ADD COLUMN points_cost INTEGER NOT NULL DEFAULT 0',
-            'points_refunded': 'ALTER TABLE gaming_session ADD COLUMN points_refunded INTEGER NOT NULL DEFAULT 0',
-        },
-        'chore_completion': {
-            'points_awarded': 'ALTER TABLE chore_completion ADD COLUMN points_awarded INTEGER',
-        },
-    }
-    with db.engine.begin() as conn:
-        for table, columns in wanted.items():
-            if table not in tables:
-                continue
-            have = {column['name'] for column in inspector.get_columns(table)}
-            for column, ddl in columns.items():
-                if column not in have:
-                    conn.execute(text(ddl))
+    with app.app_context():
+        db.create_all()
+        apply_migrations(db.engine, app.logger)
+        if not UserSettings.query.first():
+            db.session.add(UserSettings(points_per_minute=POINTS_PER_MINUTE,
+                                       daily_bonus_points=DAILY_BONUS_POINTS))
+            db.session.commit()
+    app.logger.info('database ready at %s', app.config['SQLALCHEMY_DATABASE_URI'])
 
 
-# Initialize database once at startup, not per request
-with app.app_context():
-    db.create_all()
-    ensure_schema()
-    if not UserSettings.query.first():
-        settings = UserSettings(points_per_minute=POINTS_PER_MINUTE, daily_bonus_points=DAILY_BONUS_POINTS)
-        db.session.add(settings)
-        db.session.commit()
+@app.cli.command('init-db')
+def init_db_command():
+    """Create tables, apply schema migrations and seed default settings."""
+    init_db()
+    print('Database ready.')
 
 
 # --------------------------------------------------------------------------
@@ -723,4 +711,5 @@ if __name__ == '__main__':
     port = int(os.environ.get('FLASK_RUN_PORT', 5000))
     debug = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
 
+    init_db()
     app.run(host=host, port=port, debug=debug)
