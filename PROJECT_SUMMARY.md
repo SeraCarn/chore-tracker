@@ -69,17 +69,20 @@ chore-tracker/
 ├── chore_tracker/
 │   ├── app.py                  # Flask app: models, routes, auth gate, CSRF, limiter
 │   ├── config.py               # environment-driven configuration
+│   ├── migrations.py           # versioned, idempotent schema migrations
+│   ├── static/vendor/          # vendored Bootstrap + Font Awesome (no CDN)
 │   ├── setup.py                # schema + default chores seeding
 │   ├── requirements.txt        # Python dependencies
 │   └── templates/
 │       ├── base.html           # layout, nav, flash messages
+│       ├── error.html          # 404 / 500 page
 │       ├── index.html          # dashboard
 │       ├── chores.html         # quest list + completion modal
 │       ├── gaming.html         # gaming time management
 │       ├── admin.html          # admin panel
 │       └── login.html          # password login form
 ├── tests/
-│   └── test_app.py             # 24 tests: economy, sessions, chores, settings, auth
+│   └── test_app.py             # 39 tests: economy, sessions, chores, settings, auth, migrations, errors, assets
 ├── README.md                   # main documentation
 ├── README_DEPLOYMENT.md        # Docker deployment guide
 ├── DOCKER_DEPLOYMENT.md        # Docker reference
@@ -136,24 +139,24 @@ python3 app.py
 
 ## ⚠️ Current Status
 
-All seven production blockers (compose YAML, database path, debug/secret handling, image venv,
-healthcheck, WSGI server, auth/CSRF/rate limiting) and the logic issues from the review are fixed
-on `deepseekfix`:
+All items from the production-readiness review (#1) — the seven deployment blockers, the logic bugs
+and the engineering follow-ups — are fixed on `deepseekfix`:
 
-- gaming sessions charge points up-front for the booked minutes, refuse a second concurrent
-  session, refuse zero/invalid durations, auto-expire when the booked time runs out and refund
-  unused whole minutes when ended early
-- chore edit / pause / delete; awarded points are snapshotted per completion so editing a chore
-  does not rewrite history; deleting a chore removes its completion history
-- admin settings form persists (validation on the server); the daily bonus is awarded once per
-  local day; a zero points-per-minute value can no longer divide by zero
-- fabricated stats (fake weekly progress, streak, badge percentages, "connected and optimized",
-  "2 hours ago", achievement pop-up, dead buttons) replaced with measured numbers; times render
-  in the configured timezone; `backup_db.sh` works again
-- `python -m unittest discover -s tests` runs 24 tests green
+- deployment: composable YAML, absolute database path, fail-closed secrets, no host venv in the
+  image, working health check, gunicorn WSGI server, login gate + CSRF + rate limiting
+- points economy: sessions charge up-front, refund unused minutes on early end, auto-expire,
+  one at a time, invalid/over-budget bookings refused; awarded points are snapshotted per
+  completion
+- chores: edit / pause / delete with cascade; inactive chores cannot be completed
+- settings form persists; daily bonus awarded once per local day; zero rate cannot divide by zero
+- honest UI: measured stats replace fabricated ones; times in the configured timezone
+- engineering: database initialisation is explicit (`init_db()`, `flask --app wsgi init-db`) with a
+  versioned migration runner (`schema_migrations`), Bootstrap/Font Awesome vendored locally,
+  logging configured (`LOG_LEVEL`), friendly 404/500 pages (JSON for `/api/*`), `backup_db.sh`
+  repaired, redirect/XSS/validation hardening
+- `python -m unittest discover -s tests` — 39 tests green; old-schema databases migrate in place
 
-Remaining (engineering) items are tracked in
-[issue #1](https://github.com/SeraCarn/chore-tracker/issues/1).
+Anything new is tracked at https://github.com/SeraCarn/chore-tracker/issues.
 
 ## 💡 Future Enhancement Ideas
 

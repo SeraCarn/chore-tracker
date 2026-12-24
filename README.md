@@ -82,6 +82,7 @@ All settings are environment variables (see `.env.example`):
 | `SESSION_COOKIE_SECURE` | `False` | Set `true` only when serving over HTTPS. |
 | `FLASK_RUN_HOST` / `FLASK_RUN_PORT` | `0.0.0.0` / `5000` | Used by `python app.py`. |
 | `TZ` | system local / `UTC` in Docker | Timezone for displayed times and the daily-bonus rollover (e.g. `Australia/Sydney`). |
+| `LOG_LEVEL` | `INFO` | Application log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`); logs go to stderr / `docker compose logs`. |
 
 The app refuses to start when `SECRET_KEY` or `APP_PASSWORD` is missing outside debug mode — that is deliberate.
 
@@ -143,15 +144,26 @@ Data locations, when running the app: container → `chore_data/chore_tracker.db
 python -m unittest discover -s tests -v
 ```
 
-The suite uses a throwaway SQLite database in a temp directory (the real database is never touched)
-and covers the points economy, gaming session rules, chore lifecycle, settings/daily bonus and the
-login/CSRF gate.
+The suite (39 tests) uses a throwaway SQLite database in a temp directory (the real database is
+never touched) and covers the points economy, gaming session rules, chore lifecycle, settings/daily
+bonus, the login/CSRF gate, schema migrations, error pages and the static assets.
+
+## Operations
+
+- **Schema migrations**: `chore_tracker/migrations.py` holds an ordered list of idempotent steps and
+  records applied ones in `schema_migrations`. They run automatically on start (via `wsgi.py`) or on
+  demand: `docker compose exec chore-tracker flask --app wsgi init-db` / `flask --app wsgi init-db`.
+- **Backups**: `./backup_db.sh` writes a timestamped copy of the database to `backups/` (SQLite
+  online backup API, keeps the newest 20).
+- **Logs**: one line per event on stderr — `docker compose logs -f`; a failed login logs a warning
+  with the client address, unhandled errors log a traceback.
+- **Assets**: Bootstrap 5.1.3 and Font Awesome 6.0.0 are vendored under
+  `chore_tracker/static/vendor/` — no CDN, works on a LAN without internet.
 
 ## Known Issues
 
-- **#1** — tracker for the production-readiness review. All blockers and the logic issues are fixed on
-  `deepseekfix`; what is still open there is engineering polish (migration tooling, logging/error
-  pages, vendored assets, a few accessibility nits).
+All items from the review are resolved on `deepseekfix`. New issues and follow-ups are tracked at
+https://github.com/SeraCarn/chore-tracker/issues.
 
 ## Troubleshooting
 
@@ -160,6 +172,8 @@ login/CSRF gate.
 **Port 5000 already in use** — Docker: change the mapping in `docker-compose.yml` to `"8080:5000"` and restart. Local: `FLASK_RUN_PORT=5001 python app.py`.
 
 **Container keeps restarting** — check `docker compose logs`; the app exits at start-up if `SECRET_KEY`/`APP_PASSWORD` are missing or the database path is not writable.
+
+**Something broke — where are the logs?** `docker compose logs -f` (raise `LOG_LEVEL=DEBUG` in `.env` for more detail); unhandled errors appear there with a traceback and the user sees a friendly error page.
 
 **Container shows `unhealthy`** — probe it by hand: `curl http://localhost:5000/healthz` should return `{"status":"ok"}`. If it does, give the first health check a moment after `up` (start period is 20s).
 
