@@ -333,6 +333,11 @@ class AuthTests(unittest.TestCase):
         self.assertIn("/login", response.headers["Location"])
         self.assertEqual(self.client.get("/healthz").status_code, 200)
 
+    def test_static_assets_are_public(self):
+        # the login page itself needs the stylesheet before the user is logged in
+        response = self.client.get("/static/vendor/bootstrap/css/bootstrap.min.css")
+        self.assertEqual(response.status_code, 200)
+
     def test_wrong_password_is_rejected_and_right_one_logs_in(self):
         bad = self.client.post("/login", data={"password": "wrong"})
         self.assertEqual(bad.status_code, 200)
@@ -359,6 +364,28 @@ class AuthTests(unittest.TestCase):
         self.client.post("/complete_chore/%d" % chore_id, data={"notes": "no token"})
         with app.app_context():
             self.assertEqual(ChoreCompletion.query.count(), 0)
+
+
+class StaticAssetTests(Base):
+    """Bootstrap and Font Awesome are vendored — no CDN, works on a LAN-only box."""
+
+    ASSETS = (
+        "/static/vendor/bootstrap/css/bootstrap.min.css",
+        "/static/vendor/bootstrap/js/bootstrap.bundle.min.js",
+        "/static/vendor/fontawesome/css/all.min.css",
+        "/static/vendor/fontawesome/webfonts/fa-solid-900.woff2",
+    )
+
+    def test_vendored_assets_are_served(self):
+        for asset in self.ASSETS:
+            self.assertEqual(self.client.get(asset).status_code, 200, asset)
+
+    def test_pages_do_not_reference_any_external_asset(self):
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertNotIn("cdn.jsdelivr.net", html)
+        self.assertNotIn("cdnjs.cloudflare.com", html)
+        self.assertIn("/static/vendor/bootstrap/css/bootstrap.min.css", html)
+        self.assertIn("/static/vendor/fontawesome/css/all.min.css", html)
 
 
 class MigrationTests(unittest.TestCase):
