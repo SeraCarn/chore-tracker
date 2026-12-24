@@ -166,7 +166,7 @@
                                             </button>
                                         </form>
                                         <form action="{{ url_for('delete_chore', chore_id=chore.id) }}" method="post" class="d-inline"
-                                              onsubmit="return confirm('Delete {{ chore.name|e }}? Its completion history will be deleted too.');">
+                                              onsubmit="return confirm('Delete this quest? Its completion history will be deleted too.');">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete chore">
                                                 <i class="fas fa-trash"></i>

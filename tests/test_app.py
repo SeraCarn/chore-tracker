@@ -12,6 +12,7 @@ app — the real database is never touched.
 import os
 import tempfile
 import unittest
+import urllib.parse
 from datetime import datetime, timedelta
 
 _TEST_DIR = tempfile.mkdtemp(prefix="chore-tracker-tests-")
@@ -367,6 +368,56 @@ class AuthTests(unittest.TestCase):
         self.client.post("/complete_chore/%d" % chore_id, data={"notes": "no token"})
         with app.app_context():
             self.assertEqual(ChoreCompletion.query.count(), 0)
+
+
+class HardeningTests(Base):
+
+    def test_add_chore_rejects_invalid_points(self):
+        self.client.post("/add_chore", data={"name": "Bad", "points_value": "0"})
+        self.client.post("/add_chore", data={"name": "Bad2", "points_value": "abc"})
+        with app.app_context():
+            self.assertEqual(Chore.query.count(), 0)
+
+    def test_completion_notes_are_length_capped(self):
+        chore_id = self.add_chore(points=5)
+        self.client.post("/complete_chore/%d" % chore_id, data={"notes": "x" * 5000})
+        with app.app_context():
+            self.assertEqual(len(ChoreCompletion.query.first().notes), 2000)
+
+    def test_admin_page_escapes_hostile_chore_names(self):
+        self.add_chore(name="O'Brien <script>alert(1)</script>")
+        response = self.client.get("/admin")
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("<script>alert(1)</script>", html)
+        # the delete confirm must not interpolate the name into JS
+        self.assertNotIn("Delete O", html)
+
+    def test_login_next_only_allows_local_paths(self):
+        anon = app.test_client()
+        for target in ("//evil.example", "/\\evil.example", "https://evil.example"):
+            response = anon.post("/login?next=" + urllib.parse.quote(target, safe="/:\\"),
+                                 data={"password": "test-password"})
+            self.assertEqual(response.status_code, 302, target)
+            self.assertEqual(response.headers["Location"], "/", target)
+
+        fresh = app.test_client()
+        response = fresh.post("/login?next=/gaming", data={"password": "test-password"})
+        self.assertEqual(response.headers["Location"], "/gaming")
+
+    def test_csrf_error_ignores_cross_site_referrer(self):
+        from flask_wtf.csrf import CSRFError
+        from chore_tracker.app import handle_csrf_error
+
+        with app.test_request_context("/complete_chore/1",
+                                      headers={"Referer": "https://evil.example/phish"}):
+            response = handle_csrf_error(CSRFError("bad token"))
+        self.assertEqual(response.headers["Location"], "/")
+
+        with app.test_request_context("/complete_chore/1",
+                                      headers={"Referer": "http://localhost/gaming"}):
+            same_site = handle_csrf_error(CSRFError("bad token"))
+        self.assertEqual(same_site.headers["Location"], "http://localhost/gaming")
 
 
 class ErrorPageTests(Base):

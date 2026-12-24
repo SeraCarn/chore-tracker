@@ -3,6 +3,7 @@ import logging
 import math
 import os
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from flask import (Flask, flash, jsonify, redirect, render_template, request,
@@ -38,6 +39,21 @@ def configure_logging():
 
 
 configure_logging()
+
+
+def safe_relative_url(target, fallback):
+    """Return ``target`` only if it is a same-site relative path, else ``fallback``.
+
+    Blocks absolute URLs, protocol-relative (``//host``) and the backslash
+    variant browsers normalise to it (``/\\host``).
+    """
+    if not target or not isinstance(target, str):
+        return fallback
+    if not target.startswith('/') or target.startswith('//'):
+        return fallback
+    if '\\' in target or any(ch.isspace() for ch in target):
+        return fallback
+    return target
 
 
 def utcnow():
@@ -450,8 +466,7 @@ def login():
             session.permanent = True
             next_url = request.args.get('next', '')
             # only allow same-site relative redirects after login
-            if not next_url.startswith('/') or next_url.startswith('//'):
-                next_url = url_for('index')
+            next_url = safe_relative_url(next_url, url_for('index'))
             return redirect(next_url)
         flash('Incorrect password.', 'error')
         app.logger.warning('failed login attempt from %s', request.remote_addr or 'unknown')
@@ -509,7 +524,8 @@ def complete_chore(chore_id):
         flash(f'"{chore.name}" is inactive and can no longer be completed.', 'error')
         return redirect(url_for('chores'))
 
-    completion = ChoreCompletion(chore_id=chore_id, notes=request.form.get('notes', ''),
+    completion = ChoreCompletion(chore_id=chore_id,
+                                 notes=(request.form.get('notes') or '')[:2000],
                                  points_awarded=chore.points_value)
     db.session.add(completion)
     db.session.commit()
@@ -634,15 +650,17 @@ def save_settings():
 def add_chore():
     name = (request.form.get('name') or '').strip()[:100]
     description = request.form.get('description', '')
-    points_value = validate_positive_int(request.form.get('points_value', 10), 10)
+    points_value = validate_positive_int(request.form.get('points_value'), 0)
 
-    if name:
+    if not name:
+        flash('A chore needs a name.', 'error')
+    elif points_value < 1:
+        flash('Points must be a whole number of 1 or more.', 'error')
+    else:
         chore = Chore(name=name, description=description, points_value=points_value)
         db.session.add(chore)
         db.session.commit()
         flash('Chore added successfully!', 'success')
-    else:
-        flash('A chore needs a name.', 'error')
 
     return redirect(url_for('admin'))
 
@@ -717,7 +735,11 @@ def api_points():
 def handle_csrf_error(error):
     """Expired/invalid form token — send the user back with a message."""
     flash('That form expired or was invalid. Please try again.', 'error')
-    return redirect(request.referrer or url_for('index'))
+    referrer = request.referrer
+    # Only bounce back to our own pages — a cross-site Referer is not a target.
+    if referrer and urlsplit(referrer).netloc == request.host:
+        return redirect(referrer)
+    return redirect(url_for('index'))
 
 
 @app.errorhandler(404)
