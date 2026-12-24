@@ -1,16 +1,362 @@
-import unittest
-from chore_tracker.app import app, db, get_total_points
+"""Test suite for the chore tracker.
 
-class BasicTests(unittest.TestCase):
+Run from the repository root:
+
+    python -m unittest discover -s tests -v
+
+Configuration (SECRET_KEY, APP_PASSWORD, DATABASE_URL) is read at import time,
+so the environment is pointed at a throwaway SQLite file before importing the
+app — the real database is never touched.
+"""
+
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+
+_TEST_DIR = tempfile.mkdtemp(prefix="chore-tracker-tests-")
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(_TEST_DIR, "test.db")
+os.environ.setdefault("SECRET_KEY", "test-secret-key")
+os.environ.setdefault("APP_PASSWORD", "test-password")
+
+from chore_tracker import app as app_module  # noqa: E402
+from chore_tracker.app import (  # noqa: E402
+    Chore, ChoreCompletion, DailyBonus, GamingSession, UserSettings,
+    app, db, points_summary,
+)
+
+app.config["WTF_CSRF_ENABLED"] = False
+app.config["TESTING"] = True
+
+
+class Base(unittest.TestCase):
+    """Fresh schema + a fixed clock + an authenticated test client."""
+
     def setUp(self):
-        app.config['TESTING'] = True
+        self._real_utcnow = app_module.utcnow
+        self.now = datetime(2026, 1, 10, 2, 0, 0)
+        app_module.utcnow = lambda: self.now
+
+        with app.app_context():
+            db.drop_all()
+            db.create_all()
+            db.session.add(UserSettings(points_per_minute=10, daily_bonus_points=0))
+            db.session.commit()
+
+        self.client = app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["authenticated"] = True
+
+    def tearDown(self):
+        app_module.utcnow = self._real_utcnow
+        with app.app_context():
+            db.session.remove()
+            db.drop_all()
+
+    # helpers -----------------------------------------------------------
+
+    def advance(self, **kwargs):
+        self.now = self.now + timedelta(**kwargs)
+
+    def add_chore(self, name="Chore", points=10, description="desc"):
+        with app.app_context():
+            chore = Chore(name=name, description=description, points_value=points)
+            db.session.add(chore)
+            db.session.commit()
+            return chore.id
+
+    def complete(self, chore_id):
+        return self.client.post("/complete_chore/%d" % chore_id, data={"notes": ""})
+
+    def start(self, minutes):
+        return self.client.post("/start_gaming", data={"minutes": str(minutes)})
+
+    def end(self, session_id):
+        return self.client.post("/end_gaming/%d" % session_id)
+
+    def points(self):
+        return self.client.get("/api/points").get_json()
+
+    def settings(self, **changes):
+        with app.app_context():
+            row = UserSettings.query.first()
+            for key, value in changes.items():
+                setattr(row, key, value)
+            db.session.commit()
+
+
+class PointsEconomyTests(Base):
+
+    def test_completing_a_chore_awards_points(self):
+        chore_id = self.add_chore(points=25)
+        self.complete(chore_id)
+        summary = self.points()
+        self.assertEqual(summary["available_points"], 25)
+        self.assertEqual(summary["available_minutes"], 2)  # 25 // 10
+
+    def test_starting_a_session_deducts_the_cost(self):
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        self.start(5)
+
+        summary = self.points()
+        self.assertEqual(summary["available_points"], 50)
+        self.assertEqual(summary["available_minutes"], 5)
+        with app.app_context():
+            session = GamingSession.query.filter_by(is_active=True).one()
+            self.assertEqual(session.points_cost, 50)
+            self.assertEqual(session.duration_minutes, 5)
+
+    def test_second_concurrent_session_is_refused(self):
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        self.start(5)
+        self.start(5)
+
+        with app.app_context():
+            self.assertEqual(GamingSession.query.filter_by(is_active=True).count(), 1)
+        self.assertEqual(self.points()["available_points"], 50)
+
+    def test_bad_durations_are_rejected(self):
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        for bad in ("0", "-5", "abc", ""):
+            self.start(bad)
+        with app.app_context():
+            self.assertEqual(GamingSession.query.count(), 0)
+
+    def test_over_budget_session_is_refused(self):
+        chore_id = self.add_chore(points=50)  # 5 minutes affordable
+        self.complete(chore_id)
+        self.start(30)
+        with app.app_context():
+            self.assertEqual(GamingSession.query.filter_by(is_active=True).count(), 0)
+        self.assertEqual(self.points()["available_points"], 50)
+
+    def test_ending_early_refunds_unused_minutes(self):
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        self.start(5)                      # 50 points charged
+        self.advance(minutes=2)
+
+        with app.app_context():
+            session_id = GamingSession.query.filter_by(is_active=True).one().id
+        self.end(session_id)
+
+        self.assertEqual(self.points()["available_points"], 80)  # 3 minutes refunded
+        with app.app_context():
+            session = db.session.get(GamingSession, session_id)
+            self.assertEqual(session.used_minutes, 2)
+            self.assertEqual(session.points_refunded, 30)
+            self.assertFalse(session.is_active)
+
+        self.end(session_id)  # second end is a no-op
+        self.assertEqual(self.points()["available_points"], 80)
+
+    def test_session_expires_at_booked_time_without_refund(self):
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        self.start(5)
+        with app.app_context():
+            started_at = GamingSession.query.filter_by(is_active=True).one().started_at
+
+        self.advance(minutes=7)
+        summary = self.points()  # triggers finalize
+        self.assertEqual(summary["available_points"], 50)
+
+        with app.app_context():
+            session = GamingSession.query.one()
+            self.assertFalse(session.is_active)
+            self.assertEqual(session.ended_at, started_at + timedelta(minutes=5))
+            self.assertEqual(session.points_refunded, 0)
+            self.assertEqual(session.remaining_minutes, 0)
+
+    def test_zero_rate_does_not_crash_any_page(self):
+        self.settings(points_per_minute=0)
+        for path in ("/", "/chores", "/gaming", "/admin", "/api/points"):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+
+    def test_summary_totals(self):
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        self.start(5)                                     # 50 spent
+        self.advance(minutes=2)
+        with app.app_context():
+            session_id = GamingSession.query.filter_by(is_active=True).one().id
+        self.end(session_id)                              # 30 refunded -> 20 net spent
+
+        with app.app_context():
+            summary = points_summary()
+        self.assertEqual((summary["earned"], summary["spent"]), (100, 20))
+        self.assertEqual(summary["available_points"], 80)
+
+
+class ChoreLifecycleTests(Base):
+
+    def test_inactive_chore_cannot_be_completed(self):
+        chore_id = self.add_chore(points=10)
+        self.client.post("/toggle_chore/%d" % chore_id)
+
+        self.complete(chore_id)
+        with app.app_context():
+            self.assertEqual(ChoreCompletion.query.count(), 0)
+            self.assertFalse(db.session.get(Chore, chore_id).is_active)
+
+    def test_toggle_flips_active_and_reactivates(self):
+        chore_id = self.add_chore(points=10)
+        self.client.post("/toggle_chore/%d" % chore_id)
+        with app.app_context():
+            self.assertFalse(db.session.get(Chore, chore_id).is_active)
+        self.client.post("/toggle_chore/%d" % chore_id)
+        with app.app_context():
+            self.assertTrue(db.session.get(Chore, chore_id).is_active)
+
+    def test_edit_rejects_invalid_values(self):
+        chore_id = self.add_chore(name="Original", points=20)
+        for payload in ({"name": "", "points_value": "5"},
+                        {"name": "X", "points_value": "0"},
+                        {"name": "X", "points_value": "-3"},
+                        {"name": "X", "points_value": "abc"}):
+            self.client.post("/edit_chore/%d" % chore_id, data=payload)
+        with app.app_context():
+            chore = db.session.get(Chore, chore_id)
+            self.assertEqual((chore.name, chore.points_value), ("Original", 20))
+
+    def test_editing_points_does_not_rewrite_history(self):
+        chore_id = self.add_chore(points=20)
+        self.complete(chore_id)
+        self.client.post("/edit_chore/%d" % chore_id,
+                         data={"name": "Bigger", "description": "", "points_value": "200"})
+        self.assertEqual(self.points()["available_points"], 20)
+
+        self.complete(chore_id)  # new completion uses the new value
+        self.assertEqual(self.points()["available_points"], 220)
+
+    def test_deleting_a_chore_removes_its_completions(self):
+        chore_id = self.add_chore(points=30)
+        self.complete(chore_id)
+        self.client.post("/delete_chore/%d" % chore_id)
+
+        with app.app_context():
+            self.assertIsNone(db.session.get(Chore, chore_id))
+            self.assertEqual(ChoreCompletion.query.count(), 0)
+            self.assertEqual(points_summary()["available_points"], 0)
+
+    def test_available_points_never_go_negative(self):
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        self.start(5)                            # 50 points already spent
+        self.advance(minutes=10)                 # let the session finish
+        self.client.get("/api/points")           # triggers finalize
+        self.client.post("/delete_chore/%d" % chore_id)  # wipes the earned history
+        self.assertEqual(self.points()["available_points"], 0)
+
+    def test_admin_page_renders_a_null_description(self):
+        self.add_chore(name="No description", description=None)
+        response = self.client.get("/admin")
+        self.assertEqual(response.status_code, 200)
+
+
+class SettingsTests(Base):
+
+    def test_saving_settings_persists(self):
+        response = self.client.post("/settings",
+                                    data={"points_per_minute": "5", "daily_bonus_points": "15"})
+        self.assertEqual(response.status_code, 302)
+        with app.app_context():
+            row = UserSettings.query.first()
+            self.assertEqual((row.points_per_minute, row.daily_bonus_points), (5, 15))
+
+    def test_invalid_settings_are_rejected(self):
+        bad_payloads = [
+            {"points_per_minute": "0", "daily_bonus_points": "20"},
+            {"points_per_minute": "-3", "daily_bonus_points": "20"},
+            {"points_per_minute": "abc", "daily_bonus_points": "20"},
+            {"points_per_minute": "", "daily_bonus_points": "20"},
+            {"points_per_minute": "5", "daily_bonus_points": "-1"},
+            {"points_per_minute": "5", "daily_bonus_points": "nope"},
+        ]
+        for payload in bad_payloads:
+            self.client.post("/settings", data=payload)
+        with app.app_context():
+            row = UserSettings.query.first()
+            self.assertEqual((row.points_per_minute, row.daily_bonus_points), (10, 0))
+
+    def test_daily_bonus_awarded_once_per_day(self):
+        self.settings(daily_bonus_points=20)
+
+        self.client.get("/")
+        self.assertEqual(self.points()["available_points"], 20)
+        self.client.get("/")
+        self.client.get("/")
+        self.assertEqual(self.points()["available_points"], 20)
+        with app.app_context():
+            self.assertEqual(DailyBonus.query.count(), 1)
+
+    def test_saved_rate_is_used_for_new_sessions(self):
+        chore_id = self.add_chore(points=50)
+        self.complete(chore_id)
+        self.client.post("/settings", data={"points_per_minute": "5", "daily_bonus_points": "0"})
+        self.start(5)  # 5 minutes * 5 points
+        with app.app_context():
+            self.assertEqual(GamingSession.query.filter_by(is_active=True).one().points_cost, 25)
+
+
+class AuthTests(unittest.TestCase):
+    """Uses its own unauthenticated client; CSRF left enabled for the last test."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._csrf = app.config["WTF_CSRF_ENABLED"]
+
+    def setUp(self):
+        app.config["WTF_CSRF_ENABLED"] = False
+        with app.app_context():
+            db.drop_all()
+            db.create_all()
+            db.session.add(UserSettings(points_per_minute=10, daily_bonus_points=0))
+            db.session.commit()
         self.client = app.test_client()
 
-    def test_index_loads(self):
-        resp = self.client.get('/')
-        self.assertEqual(resp.status_code, 200)
+    def tearDown(self):
+        app.config["WTF_CSRF_ENABLED"] = self._csrf
+        with app.app_context():
+            db.session.remove()
+            db.drop_all()
 
-    def test_get_total_points(self):
-        # Should return int
-        pts = get_total_points()
-        self.assertIsInstance(pts, int)
+    def test_pages_require_login_but_healthz_does_not(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response.headers["Location"])
+        self.assertEqual(self.client.get("/healthz").status_code, 200)
+
+    def test_wrong_password_is_rejected_and_right_one_logs_in(self):
+        bad = self.client.post("/login", data={"password": "wrong"})
+        self.assertEqual(bad.status_code, 200)
+        self.assertEqual(self.client.get("/").status_code, 302)
+
+        good = self.client.post("/login", data={"password": "test-password"})
+        self.assertEqual(good.status_code, 302)
+        self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_logout_clears_the_session(self):
+        self.client.post("/login", data={"password": "test-password"})
+        self.client.post("/logout")
+        self.assertEqual(self.client.get("/").status_code, 302)
+
+    def test_post_without_csrf_token_is_rejected(self):
+        self.client.post("/login", data={"password": "test-password"})
+        with app.app_context():
+            chore = Chore(name="Guarded", description="", points_value=10)
+            db.session.add(chore)
+            db.session.commit()
+            chore_id = chore.id
+
+        app.config["WTF_CSRF_ENABLED"] = True
+        self.client.post("/complete_chore/%d" % chore_id, data={"notes": "no token"})
+        with app.app_context():
+            self.assertEqual(ChoreCompletion.query.count(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

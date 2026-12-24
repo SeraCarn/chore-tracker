@@ -501,7 +501,7 @@ def chores():
 @app.route('/complete_chore/<int:chore_id>', methods=['POST'])
 @limiter.limit('60 per minute')
 def complete_chore(chore_id):
-    chore = Chore.query.get_or_404(chore_id)
+    chore = db.get_or_404(Chore, chore_id)
     if not chore.is_active:
         flash(f'"{chore.name}" is inactive and can no longer be completed.', 'error')
         return redirect(url_for('chores'))
@@ -574,7 +574,7 @@ def start_gaming():
 def end_gaming(session_id):
     now = utcnow()
     finalize_gaming_sessions(now)
-    gaming_session = GamingSession.query.get_or_404(session_id)
+    gaming_session = db.get_or_404(GamingSession, session_id)
     if not gaming_session.is_active:
         flash('That gaming session has already ended.', 'error')
         return redirect(url_for('gaming'))
@@ -647,7 +647,7 @@ def add_chore():
 @app.route('/edit_chore/<int:chore_id>', methods=['POST'])
 @limiter.limit('30 per minute')
 def edit_chore(chore_id):
-    chore = Chore.query.get_or_404(chore_id)
+    chore = db.get_or_404(Chore, chore_id)
     name = (request.form.get('name') or '').strip()[:100]
     description = request.form.get('description', '')
     points_value = validate_positive_int(request.form.get('points_value'), 0)
@@ -671,7 +671,7 @@ def edit_chore(chore_id):
 @limiter.limit('30 per minute')
 def toggle_chore(chore_id):
     """Flip a chore between active (offered on the quest list) and paused."""
-    chore = Chore.query.get_or_404(chore_id)
+    chore = db.get_or_404(Chore, chore_id)
     chore.is_active = not chore.is_active
     db.session.commit()
     state = 'activated' if chore.is_active else 'deactivated'
@@ -683,7 +683,7 @@ def toggle_chore(chore_id):
 @limiter.limit('30 per minute')
 def delete_chore(chore_id):
     """Delete a chore and its completion history (the relationship cascades)."""
-    chore = Chore.query.get_or_404(chore_id)
+    chore = db.get_or_404(Chore, chore_id)
     name = chore.name
     db.session.delete(chore)
     db.session.commit()
