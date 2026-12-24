@@ -23,7 +23,7 @@ Visit: http://localhost:5000 — every page asks for the password first.
 ## 🎯 Point System
 
 - **Default**: 10 points = 1 minute of gaming
-- **Configurable**: via the `POINTS_PER_MINUTE` environment variable (the Admin settings form does not save yet — see issue #1)
+- **Configurable**: Admin panel → System Settings (sets the stored value; `POINTS_PER_MINUTE` env var is the initial default)
 - **Earn Points**: Complete chores to earn points
 - **Spend Points**: Use for gaming sessions
 
@@ -50,8 +50,8 @@ Visit: http://localhost:5000 — every page asks for the password first.
 3. Click "Add Chore"
 
 ### Settings
-- **Points per Minute**: `POINTS_PER_MINUTE` env var (the Admin screen's save button is not wired up yet)
-- **Daily Bonus**: `DAILY_BONUS_POINTS` env var (not applied yet — see issue #1)
+- **Points per Minute**: Admin → System Settings, saved to the database
+- **Daily Bonus**: points granted once per day on the first dashboard visit (0 disables)
 
 ## 💡 Tips
 

@@ -10,7 +10,7 @@ A fun web application that helps you track household chores and rewards you with
 
 📊 **Progress Dashboard** — Total points, available gaming time, recent completions
 
-⚙️ **Admin Panel** — Add chores and set point values
+⚙️ **Admin Panel** — Add, edit, pause and delete chores; save points-per-minute and daily bonus
 
 🔐 **Login gate** — A shared household password protects the app; forms are CSRF-protected and rate-limited
 
@@ -78,9 +78,10 @@ All settings are environment variables (see `.env.example`):
 | `FLASK_DEBUG` | `False` | Enables the Werkzeug debugger — never `true` in production. When `true`, `SECRET_KEY` and `APP_PASSWORD` become optional. |
 | `DATABASE_URL` | `sqlite:///<instance>/chore_tracker.db` | Docker: `sqlite:////app/data/chore_tracker.db`. Relative SQLite paths are resolved against the instance directory. |
 | `POINTS_PER_MINUTE` | `10` | Points needed for 1 minute of gaming. |
-| `DAILY_BONUS_POINTS` | `20` | Reserved — daily bonus is not applied yet (see Known issues). |
+| `DAILY_BONUS_POINTS` | `20` | Points granted once per local calendar day on the first dashboard visit (`0` disables it). |
 | `SESSION_COOKIE_SECURE` | `False` | Set `true` only when serving over HTTPS. |
 | `FLASK_RUN_HOST` / `FLASK_RUN_PORT` | `0.0.0.0` / `5000` | Used by `python app.py`. |
+| `TZ` | system local / `UTC` in Docker | Timezone for displayed times and the daily-bonus rollover (e.g. `Australia/Sydney`). |
 
 The app refuses to start when `SECRET_KEY` or `APP_PASSWORD` is missing outside debug mode — that is deliberate.
 
@@ -136,12 +137,21 @@ chore-tracker/
 
 Data locations, when running the app: container → `chore_data/chore_tracker.db` (volume), local → `chore_tracker/instance/chore_tracker.db` (override with `DATABASE_URL`).
 
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The suite uses a throwaway SQLite database in a temp directory (the real database is never touched)
+and covers the points economy, gaming session rules, chore lifecycle, settings/daily bonus and the
+login/CSRF gate.
+
 ## Known Issues
 
-The current state of production-readiness work is tracked in the GitHub issues:
-
-- **#1** — tracker for the full review; logic bugs and engineering items are still open (points are not deducted when a gaming session starts, gaming sessions have no timer enforcement, the Admin settings form does not save, etc.)
-- `tests/` does not currently run green (`get_total_points()` is called outside an application context)
+- **#1** — tracker for the production-readiness review. All blockers and the logic issues are fixed on
+  `deepseekfix`; what is still open there is engineering polish (migration tooling, logging/error
+  pages, vendored assets, a few accessibility nits).
 
 ## Troubleshooting
 

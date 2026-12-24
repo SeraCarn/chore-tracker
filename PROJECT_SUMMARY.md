@@ -10,16 +10,15 @@ A web application that helps track household chores and rewards completed chores
 - **Add Chores**: Create chores with a name, description and point value from the Admin panel
 - **Complete Chores**: Mark chores as completed with optional notes — points are awarded immediately
 - **Completion History**: Recent completions are listed on the dashboard
-- **Active flag**: the `Chore.is_active` column exists in the model (no UI to toggle or delete chores yet)
+- **Manage Chores**: edit values, pause (hide from the quest list) or delete a chore and its history
 
 ### Gaming Time Rewards
 - **Points System**: total points = sum of every completed chore
-- **Gaming Sessions**: start a session for a number of minutes that fits within your available points, and end it when done
+- **Gaming Sessions**: book minutes against your points (charged up-front, unused minutes refunded on an early end, auto-expiry when the clock runs out), one session at a time
 - **Availability**: points → minutes at `POINTS_PER_MINUTE` (default 10 points per minute)
 - **Session History**: recent ended sessions are listed on the Gaming page
 
-> Points are not yet deducted when a session starts, sessions have no countdown/auto-end, and several
-> other logic items are still open — see [issue #1](https://github.com/SeraCarn/chore-tracker/issues/1).
+- **Daily bonus**: points granted once per calendar day on the first dashboard visit (configurable, 0 disables)
 
 ### Dashboard & Progress
 - **Total Points** and **Available Gaming Time** cards
@@ -28,7 +27,7 @@ A web application that helps track household chores and rewards completed chores
 
 ### Admin Panel
 - **Manage Chores**: add chores and see the existing list
-- **Settings**: points-per-minute and daily-bonus fields exist, but the form is not wired to a save route yet (issue #1) — use the `POINTS_PER_MINUTE` / `DAILY_BONUS_POINTS` environment variables
+- **Settings**: points-per-minute and daily-bonus, saved to the database (env vars set the initial values)
 - **System Information**: informational modal
 
 ### Access & Security
@@ -63,7 +62,7 @@ chore-tracker/
 ├── wsgi.py                     # WSGI entrypoint (gunicorn wsgi:app)
 ├── deploy.sh                   # one-command Docker deploy (generates .env, prints password)
 ├── cleanup.sh                  # stop / remove containers, images, data
-├── backup_db.sh                # backup helper — currently a stub (issue #1)
+├── backup_db.sh                # timestamped SQLite backup (online backup API)
 ├── start_app.sh                # local dev launcher (venv + dev secrets, password "dev")
 ├── simple_start.sh             # local dev launcher (venv only)
 ├── demo.sh                     # demo walkthrough script
@@ -80,7 +79,7 @@ chore-tracker/
 │       ├── admin.html          # admin panel
 │       └── login.html          # password login form
 ├── tests/
-│   └── test_app.py             # test suite (currently failing — issue #1)
+│   └── test_app.py             # 24 tests: economy, sessions, chores, settings, auth
 ├── README.md                   # main documentation
 ├── README_DEPLOYMENT.md        # Docker deployment guide
 ├── DOCKER_DEPLOYMENT.md        # Docker reference
@@ -137,11 +136,24 @@ python3 app.py
 
 ## ⚠️ Current Status
 
-Production blockers (compose YAML, DB path, debug/secret handling, image venv, healthcheck, WSGI
-server, auth/CSRF/rate limiting) are fixed on `deepseekfix`. The remaining logic and engineering
-items — points not deducted per session, no session timer enforcement, settings form not saving,
-hardcoded 10 pts/min in templates, admin page crash on a null description, broken tests, stubbed
-`backup_db.sh` — are tracked in [issue #1](https://github.com/SeraCarn/chore-tracker/issues/1).
+All seven production blockers (compose YAML, database path, debug/secret handling, image venv,
+healthcheck, WSGI server, auth/CSRF/rate limiting) and the logic issues from the review are fixed
+on `deepseekfix`:
+
+- gaming sessions charge points up-front for the booked minutes, refuse a second concurrent
+  session, refuse zero/invalid durations, auto-expire when the booked time runs out and refund
+  unused whole minutes when ended early
+- chore edit / pause / delete; awarded points are snapshotted per completion so editing a chore
+  does not rewrite history; deleting a chore removes its completion history
+- admin settings form persists (validation on the server); the daily bonus is awarded once per
+  local day; a zero points-per-minute value can no longer divide by zero
+- fabricated stats (fake weekly progress, streak, badge percentages, "connected and optimized",
+  "2 hours ago", achievement pop-up, dead buttons) replaced with measured numbers; times render
+  in the configured timezone; `backup_db.sh` works again
+- `python -m unittest discover -s tests` runs 24 tests green
+
+Remaining (engineering) items are tracked in
+[issue #1](https://github.com/SeraCarn/chore-tracker/issues/1).
 
 ## 💡 Future Enhancement Ideas
 

@@ -149,8 +149,9 @@ docker compose up -d --build
 cp backups/chore_tracker_YYYY-MM-DD.db chore_data/chore_tracker.db
 ```
 
-Note: `backup_db.sh` is a stub at the moment — it copies from the wrong directory and does not
-report failure (tracked in issue #1). Use the `cp` command above until it is fixed.
+`./backup_db.sh` also works: it finds the database in `chore_data/` (or an explicit path), takes a
+consistent copy with SQLite's online backup API and writes a timestamped file to `backups/`,
+keeping the 20 newest. It exits non-zero if no database is found.
 
 ### Multi-Instance Deployment
 ```yaml
