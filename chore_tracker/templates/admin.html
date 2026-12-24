@@ -110,6 +110,9 @@
                                 <th>
                                     <i class="fas fa-calendar me-2"></i>Created
                                 </th>
+                                <th>
+                                    <i class="fas fa-tools me-2"></i>Actions
+                                </th>
                             </tr>
                         </thead>
                         <tbody>
@@ -125,7 +128,7 @@
                                     </td>
                                     <td>
                                         <small class="text-muted">
-                                            {{ chore.description[:50] }}{% if chore.description|length > 50 %}...{% endif %}
+                                            {{ (chore.description or '')[:50] }}{% if (chore.description or '')|length > 50 %}...{% endif %}
                                         </small>
                                     </td>
                                     <td>
@@ -149,10 +152,31 @@
                                             {{ chore.created_at.strftime('%Y-%m-%d') }}
                                         </small>
                                     </td>
+                                    <td class="text-nowrap">
+                                        <button type="button" class="btn btn-sm btn-outline-info"
+                                                data-bs-toggle="modal" data-bs-target="#editChore{{ chore.id }}"
+                                                title="Edit chore">
+                                            <i class="fas fa-pen"></i>
+                                        </button>
+                                        <form action="{{ url_for('toggle_chore', chore_id=chore.id) }}" method="post" class="d-inline">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-warning"
+                                                    title="{{ 'Pause this chore' if chore.is_active else 'Offer this chore again' }}">
+                                                <i class="fas {{ 'fa-pause' if chore.is_active else 'fa-play' }}"></i>
+                                            </button>
+                                        </form>
+                                        <form action="{{ url_for('delete_chore', chore_id=chore.id) }}" method="post" class="d-inline"
+                                              onsubmit="return confirm('Delete {{ chore.name|e }}? Its completion history will be deleted too.');">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete chore">
+                                                <i class="fas fa-trash"></i>
+                                            </button>
+                                        </form>
+                                    </td>
                                 </tr>
                             {% else %}
                                 <tr>
-                                    <td colspan="5" class="text-center text-muted py-4">
+                                    <td colspan="6" class="text-center text-muted py-4">
                                         <div class="game-controller-icon mb-2">
                                             <i class="fas fa-inbox"></i>
                                         </div>
@@ -163,6 +187,52 @@
                         </tbody>
                     </table>
                 </div>
+
+                {% for chore in chores %}
+                <div class="modal fade" id="editChore{{ chore.id }}" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered">
+                        <div class="modal-content border-0">
+                            <form action="{{ url_for('edit_chore', chore_id=chore.id) }}" method="post">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <div class="modal-header bg-primary">
+                                    <h5 class="modal-title text-white">
+                                        <i class="fas fa-pen me-2"></i>Edit Quest
+                                    </h5>
+                                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                                </div>
+                                <div class="modal-body">
+                                    <div class="mb-3">
+                                        <label class="form-label" for="edit-name-{{ chore.id }}">Quest Name:</label>
+                                        <input type="text" class="form-control bg-dark border-secondary text-light"
+                                               id="edit-name-{{ chore.id }}" name="name" value="{{ chore.name }}" maxlength="100" required>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label" for="edit-desc-{{ chore.id }}">Description (optional):</label>
+                                        <textarea class="form-control bg-dark border-secondary text-light"
+                                                  id="edit-desc-{{ chore.id }}" name="description" rows="2">{{ chore.description or '' }}</textarea>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label" for="edit-points-{{ chore.id }}">Points Value:</label>
+                                        <input type="number" class="form-control bg-dark border-secondary text-light"
+                                               id="edit-points-{{ chore.id }}" name="points_value" value="{{ chore.points_value }}" min="1" required>
+                                        <div class="form-text text-muted">
+                                            Changing the value does not change points already earned.
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="modal-footer bg-dark">
+                                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                                        <i class="fas fa-times me-2"></i>Cancel
+                                    </button>
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="fas fa-save me-2"></i>Save Quest
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
             </div>
         </div>
     </div>

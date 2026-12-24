@@ -96,8 +96,15 @@ class ChoreCompletion(db.Model):
     chore_id = db.Column(db.Integer, db.ForeignKey('chore.id'), nullable=False)
     completed_at = db.Column(db.DateTime, default=utcnow)
     notes = db.Column(db.Text)
+    # Snapshot of the chore's points at completion time, so editing a chore's
+    # value later does not rewrite history. NULL on rows created before this
+    # column existed — points_summary falls back to the chore's value for those.
+    points_awarded = db.Column(db.Integer, nullable=True)
 
-    chore = db.relationship('Chore', backref=db.backref('completions', lazy=True))
+    chore = db.relationship(
+        'Chore',
+        backref=db.backref('completions', lazy=True, cascade='all, delete-orphan'),
+    )
 
 
 class GamingSession(db.Model):
@@ -160,17 +167,24 @@ def ensure_schema():
     run on every start.
     """
     inspector = inspect(db.engine)
-    if 'gaming_session' not in inspector.get_table_names():
-        return
-    have = {column['name'] for column in inspector.get_columns('gaming_session')}
+    tables = set(inspector.get_table_names())
     wanted = {
-        'points_cost': 'ALTER TABLE gaming_session ADD COLUMN points_cost INTEGER NOT NULL DEFAULT 0',
-        'points_refunded': 'ALTER TABLE gaming_session ADD COLUMN points_refunded INTEGER NOT NULL DEFAULT 0',
+        'gaming_session': {
+            'points_cost': 'ALTER TABLE gaming_session ADD COLUMN points_cost INTEGER NOT NULL DEFAULT 0',
+            'points_refunded': 'ALTER TABLE gaming_session ADD COLUMN points_refunded INTEGER NOT NULL DEFAULT 0',
+        },
+        'chore_completion': {
+            'points_awarded': 'ALTER TABLE chore_completion ADD COLUMN points_awarded INTEGER',
+        },
     }
     with db.engine.begin() as conn:
-        for column, ddl in wanted.items():
-            if column not in have:
-                conn.execute(text(ddl))
+        for table, columns in wanted.items():
+            if table not in tables:
+                continue
+            have = {column['name'] for column in inspector.get_columns(table)}
+            for column, ddl in columns.items():
+                if column not in have:
+                    conn.execute(text(ddl))
 
 
 # Initialize database once at startup, not per request
@@ -217,9 +231,11 @@ def points_summary(settings=None):
     settings = settings or get_settings()
     rate = points_rate(settings)
 
-    chore_points = db.session.query(func.coalesce(func.sum(Chore.points_value), 0)) \
-        .join(ChoreCompletion, ChoreCompletion.chore_id == Chore.id) \
-        .scalar() or 0
+    chore_points = db.session.query(
+        func.coalesce(func.sum(func.coalesce(ChoreCompletion.points_awarded, Chore.points_value)), 0)
+    ).select_from(ChoreCompletion) \
+     .join(Chore, Chore.id == ChoreCompletion.chore_id) \
+     .scalar() or 0
     bonus_points = db.session.query(func.coalesce(func.sum(DailyBonus.points), 0)).scalar() or 0
     spent = db.session.query(
         func.coalesce(func.sum(GamingSession.points_cost - GamingSession.points_refunded), 0)
@@ -387,7 +403,12 @@ def chores():
 @limiter.limit('60 per minute')
 def complete_chore(chore_id):
     chore = Chore.query.get_or_404(chore_id)
-    completion = ChoreCompletion(chore_id=chore_id, notes=request.form.get('notes', ''))
+    if not chore.is_active:
+        flash(f'"{chore.name}" is inactive and can no longer be completed.', 'error')
+        return redirect(url_for('chores'))
+
+    completion = ChoreCompletion(chore_id=chore_id, notes=request.form.get('notes', ''),
+                                 points_awarded=chore.points_value)
     db.session.add(completion)
     db.session.commit()
 
@@ -504,7 +525,7 @@ def save_settings():
 @app.route('/add_chore', methods=['POST'])
 @limiter.limit('30 per minute')
 def add_chore():
-    name = (request.form.get('name') or '').strip()
+    name = (request.form.get('name') or '').strip()[:100]
     description = request.form.get('description', '')
     points_value = validate_positive_int(request.form.get('points_value', 10), 10)
 
@@ -516,6 +537,53 @@ def add_chore():
     else:
         flash('A chore needs a name.', 'error')
 
+    return redirect(url_for('admin'))
+
+
+@app.route('/edit_chore/<int:chore_id>', methods=['POST'])
+@limiter.limit('30 per minute')
+def edit_chore(chore_id):
+    chore = Chore.query.get_or_404(chore_id)
+    name = (request.form.get('name') or '').strip()[:100]
+    description = request.form.get('description', '')
+    points_value = validate_positive_int(request.form.get('points_value'), 0)
+
+    if not name:
+        flash('A chore needs a name.', 'error')
+        return redirect(url_for('admin'))
+    if points_value < 1:
+        flash('Points must be a whole number of 1 or more.', 'error')
+        return redirect(url_for('admin'))
+
+    chore.name = name
+    chore.description = description
+    chore.points_value = points_value
+    db.session.commit()
+    flash(f'"{chore.name}" updated.', 'success')
+    return redirect(url_for('admin'))
+
+
+@app.route('/toggle_chore/<int:chore_id>', methods=['POST'])
+@limiter.limit('30 per minute')
+def toggle_chore(chore_id):
+    """Flip a chore between active (offered on the quest list) and paused."""
+    chore = Chore.query.get_or_404(chore_id)
+    chore.is_active = not chore.is_active
+    db.session.commit()
+    state = 'activated' if chore.is_active else 'deactivated'
+    flash(f'"{chore.name}" {state}.', 'success')
+    return redirect(url_for('admin'))
+
+
+@app.route('/delete_chore/<int:chore_id>', methods=['POST'])
+@limiter.limit('30 per minute')
+def delete_chore(chore_id):
+    """Delete a chore and its completion history (the relationship cascades)."""
+    chore = Chore.query.get_or_404(chore_id)
+    name = chore.name
+    db.session.delete(chore)
+    db.session.commit()
+    flash(f'"{name}" deleted, along with its completion history.', 'success')
     return redirect(url_for('admin'))
 
 
