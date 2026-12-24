@@ -1,5 +1,5 @@
 # Python
-__pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 *.so
@@ -21,10 +21,10 @@ wheels/
 *.egg
 MANIFEST
 
-# Virtual environments
-venv/
-env/
-ENV/
+# Virtual environments (any depth — chore_tracker/venv too)
+**/venv/
+**/env/
+**/ENV/
 
 # IDE
 .vscode/
@@ -63,3 +63,9 @@ README.md
 *.tmp
 *.temp
 .cache/
+
+# Local runtime data — never bake the dev database or secrets into the image
+chore_tracker/instance/
+**/*.db
+.env
+.env.*

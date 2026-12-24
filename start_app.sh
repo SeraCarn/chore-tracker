@@ -15,17 +15,18 @@ fi
 # Navigate to chore_tracker directory
 cd chore_tracker
 
-# Check if virtual environment exists
-if [ ! -d "venv" ]; then
-    echo "❌ Virtual environment not found. Setting up now..."
-    python3 -m venv venv
-    source venv/bin/activate
-    pip install -r requirements.txt
-fi
+# Virtual environment (inside a container the interpreter is already the image's)
+if [ ! -f /.dockerenv ]; then
+    if [ ! -d "venv" ]; then
+        echo "❌ Virtual environment not found. Setting up now..."
+        python3 -m venv venv
+        source venv/bin/activate
+        pip install -r requirements.txt
+    fi
 
-# Activate virtual environment
-echo "📦 Activating virtual environment..."
-source venv/bin/activate
+    echo "📦 Activating virtual environment..."
+    source venv/bin/activate
+fi
 
 # Local dev: provide a throwaway session key if the environment has none
 if [ -z "${SECRET_KEY:-}" ]; then
