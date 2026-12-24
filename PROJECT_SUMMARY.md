@@ -2,40 +2,49 @@
 
 ## What We Built
 
-I've created a complete web application that helps you track household chores and rewards you with gaming time! Here's what the app includes:
+A web application that helps track household chores and rewards completed chores with gaming time.
 
 ## 🎮 Core Features
 
 ### Chore Management
-- **Add/Edit Chores**: Create custom chores with point values
-- **Complete Chores**: Mark chores as completed with optional notes
-- **Track History**: See recent chore completions
-- **Active/Inactive**: Enable/disable chores as needed
+- **Add Chores**: Create chores with a name, description and point value from the Admin panel
+- **Complete Chores**: Mark chores as completed with optional notes — points are awarded immediately
+- **Completion History**: Recent completions are listed on the dashboard
+- **Active flag**: the `Chore.is_active` column exists in the model (no UI to toggle or delete chores yet)
 
 ### Gaming Time Rewards
-- **Points System**: Earn points for each completed chore
-- **Gaming Sessions**: Start/stop gaming sessions using your points
-- **Time Tracking**: Track how much gaming time you've used
-- **Available Minutes**: See how much gaming time you can still use
+- **Points System**: total points = sum of every completed chore
+- **Gaming Sessions**: start a session for a number of minutes that fits within your available points, and end it when done
+- **Availability**: points → minutes at `POINTS_PER_MINUTE` (default 10 points per minute)
+- **Session History**: recent ended sessions are listed on the Gaming page
+
+> Points are not yet deducted when a session starts, sessions have no countdown/auto-end, and several
+> other logic items are still open — see [issue #1](https://github.com/SeraCarn/chore-tracker/issues/1).
 
 ### Dashboard & Progress
-- **Total Points**: See all points earned
-- **Available Gaming Time**: Convert points to gaming minutes
-- **Recent Activity**: View recent chore completions and gaming sessions
-- **Active Sessions**: See if you're currently gaming
+- **Total Points** and **Available Gaming Time** cards
+- **Recent Activity**: last 10 chore completions
+- **Active Session**: banner with an End Session button when a gaming session is running
 
 ### Admin Panel
-- **Manage Chores**: Add, edit, and organize chores
-- **Settings**: Configure points-to-minutes ratio
-- **Statistics**: View quick stats about your chores
+- **Manage Chores**: add chores and see the existing list
+- **Settings**: points-per-minute and daily-bonus fields exist, but the form is not wired to a save route yet (issue #1) — use the `POINTS_PER_MINUTE` / `DAILY_BONUS_POINTS` environment variables
+- **System Information**: informational modal
+
+### Access & Security
+- **Login gate**: one shared household password (`APP_PASSWORD`) protects every page except `/healthz`
+- **CSRF protection** on all POST forms, **rate limiting** on mutations and login
+- **Health endpoint**: `GET /healthz` → `{"status": "ok"}` (used by the Docker health check)
 
 ## 🛠️ Technical Details
 
 ### Backend
-- **Framework**: Flask (Python)
-- **Database**: SQLite with SQLAlchemy ORM
-- **Templates**: Jinja2 templating engine
-- **Structure**: MVC pattern with models, views, and controllers
+- **Framework**: Flask 3.1 (Python 3.12 in the container)
+- **Server**: gunicorn (WSGI entrypoint `wsgi.py`), 2 workers × 2 threads
+- **Database**: SQLite with SQLAlchemy ORM (Flask-SQLAlchemy); container DB at `/app/data/chore_tracker.db`
+- **Templates**: Jinja2
+- **Configuration**: environment variables (`SECRET_KEY`, `APP_PASSWORD`, `DATABASE_URL`, `FLASK_DEBUG`, `POINTS_PER_MINUTE`, `DAILY_BONUS_POINTS`, `SESSION_COOKIE_SECURE`) — see `.env.example`
+- **Security**: Flask-WTF CSRF, Flask-Limiter rate limits, session login
 
 ### Frontend
 - **Framework**: Bootstrap 5 for responsive design
@@ -43,40 +52,59 @@ I've created a complete web application that helps you track household chores an
 - **Styling**: Custom CSS with gradients and animations
 - **JavaScript**: Basic interactivity and form handling
 
-### Files Created
-```
-chore_tracker/
-├── app.py              # Main Flask application
-├── config.py           # Configuration settings
-├── setup.py            # Database setup with default data
-├── requirements.txt    # Python dependencies
-└── templates/          # HTML templates
-    ├── base.html       # Base template with navigation
-    ├── index.html      # Main dashboard
-    ├── chores.html     # Chore management
-    ├── gaming.html     # Gaming time management
-    └── admin.html      # Admin panel
+### Files
 
-Other files:
-├── README.md           # Complete documentation
-├── start_app.sh        # Easy startup script
-├── demo.sh            # Demo script
-└── plan.md            # Original requirements
+```
+chore-tracker/
+├── Dockerfile                  # python:3.12-slim, gunicorn CMD, /healthz healthcheck
+├── docker-compose.yml          # service, chore_data volume, required env vars
+├── .dockerignore               # excludes venv, __pycache__, dev DB, .env
+├── .env.example                # documented required/optional env vars
+├── wsgi.py                     # WSGI entrypoint (gunicorn wsgi:app)
+├── deploy.sh                   # one-command Docker deploy (generates .env, prints password)
+├── cleanup.sh                  # stop / remove containers, images, data
+├── backup_db.sh                # backup helper — currently a stub (issue #1)
+├── start_app.sh                # local dev launcher (venv + dev secrets, password "dev")
+├── simple_start.sh             # local dev launcher (venv only)
+├── demo.sh                     # demo walkthrough script
+├── chore_tracker/
+│   ├── app.py                  # Flask app: models, routes, auth gate, CSRF, limiter
+│   ├── config.py               # environment-driven configuration
+│   ├── setup.py                # schema + default chores seeding
+│   ├── requirements.txt        # Python dependencies
+│   └── templates/
+│       ├── base.html           # layout, nav, flash messages
+│       ├── index.html          # dashboard
+│       ├── chores.html         # quest list + completion modal
+│       ├── gaming.html         # gaming time management
+│       ├── admin.html          # admin panel
+│       └── login.html          # password login form
+├── tests/
+│   └── test_app.py             # test suite (currently failing — issue #1)
+├── README.md                   # main documentation
+├── README_DEPLOYMENT.md        # Docker deployment guide
+├── DOCKER_DEPLOYMENT.md        # Docker reference
+├── QUICK_REFERENCE.md          # cheat sheet
+├── PROJECT_SUMMARY.md          # this file
+├── plan.md                     # original requirements
+└── upgrade_plan.md             # production-readiness plan
 ```
 
 ## 🎯 How to Use
 
-1. **Setup**: Run `./start_app.sh` to install dependencies and set up the database
-2. **Start**: The app will automatically start and be available at `http://localhost:5000`
-3. **Add Chores**: Use the admin panel to add your specific household chores
-4. **Complete Chores**: Mark chores as completed to earn points
-5. **Gaming Time**: Use your points to get gaming time!
+1. **Setup / start**: `./deploy.sh` (Docker) — it generates `SECRET_KEY` + `APP_PASSWORD` into `.env`, starts the stack and prints the login password
+2. **Log in**: open `http://localhost:5000` and enter that password
+3. **Add Chores**: Admin panel → add your household chores
+4. **Complete Chores**: Quests → mark a chore completed to earn points
+5. **Gaming Time**: Game Time → start a session using your points
 
 ## 🎮 Default Setup
 
-The app comes pre-loaded with 10 common chores:
+`python setup.py` seeds 10 common chores (a fresh Docker container starts with none — add them in the
+Admin panel):
+
 - Make Bed (5 points)
-- Do Dishes (10 points) 
+- Do Dishes (10 points)
 - Vacuum Living Room (15 points)
 - Take Out Trash (8 points)
 - Clean Bathroom (25 points)
@@ -86,22 +114,34 @@ The app comes pre-loaded with 10 common chores:
 - Clean Room (15 points)
 - Help with Dinner (10 points)
 
-**Points System**: 10 points = 1 minute of gaming time (configurable in admin panel)
+**Points System**: 10 points = 1 minute of gaming time (`POINTS_PER_MINUTE`)
 
 ## 🚀 Getting Started
 
 ```bash
-# Start the application (includes setup)
+# Docker (recommended)
+./deploy.sh
+# → prints the login password; open http://localhost:5000
+
+# Local dev (dev server, login password: dev)
 ./start_app.sh
 
-# Or manually:
+# Or manually (SECRET_KEY and APP_PASSWORD are required — the app refuses to boot without them)
 cd chore_tracker
 source venv/bin/activate
+export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+export APP_PASSWORD="choose-a-password"
 python3 setup.py
 python3 app.py
 ```
 
-Then visit `http://localhost:5000` in your browser!
+## ⚠️ Current Status
+
+Production blockers (compose YAML, DB path, debug/secret handling, image venv, healthcheck, WSGI
+server, auth/CSRF/rate limiting) are fixed on `deepseekfix`. The remaining logic and engineering
+items — points not deducted per session, no session timer enforcement, settings form not saving,
+hardcoded 10 pts/min in templates, admin page crash on a null description, broken tests, stubbed
+`backup_db.sh` — are tracked in [issue #1](https://github.com/SeraCarn/chore-tracker/issues/1).
 
 ## 💡 Future Enhancement Ideas
 
