@@ -182,6 +182,12 @@ def add_chore():
     
     return redirect(url_for('admin'))
 
+@app.route('/healthz')
+def healthz():
+    """Liveness probe for the container healthcheck. No DB access, no auth."""
+    return jsonify(status='ok')
+
+
 @app.route('/api/points')
 def api_points():
     total_points = get_total_points()
