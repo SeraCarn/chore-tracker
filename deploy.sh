@@ -61,6 +61,9 @@ APP_PASSWORD=${GEN_PASSWORD}
 FLASK_DEBUG=False
 DATABASE_URL=sqlite:////app/data/chore_tracker.db
 SESSION_COOKIE_SECURE=False
+# Local timezone for displayed times and the daily-bonus rollover (e.g. Australia/Sydney)
+TZ=UTC
+LOG_LEVEL=INFO
 EOF
     chmod 600 .env
     print_status "Environment file created (.env)"
