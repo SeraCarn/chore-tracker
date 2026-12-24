@@ -1,4 +1,5 @@
 import hmac
+import logging
 import math
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -24,6 +25,19 @@ except ImportError:  # run as a script (python app.py)
     from migrations import apply_migrations
 
 app = Flask(__name__)
+
+
+def configure_logging():
+    """Log to stderr (captured by gunicorn / docker); level from LOG_LEVEL."""
+    level_name = os.environ.get('LOG_LEVEL', 'INFO').upper()
+    level = getattr(logging, level_name, logging.INFO)
+    logging.basicConfig(
+        level=level,
+        format='%(asctime)s %(levelname)s %(name)s: %(message)s',
+    )
+
+
+configure_logging()
 
 
 def utcnow():
@@ -440,6 +454,7 @@ def login():
                 next_url = url_for('index')
             return redirect(next_url)
         flash('Incorrect password.', 'error')
+        app.logger.warning('failed login attempt from %s', request.remote_addr or 'unknown')
     return render_template('login.html')
 
 
@@ -703,6 +718,24 @@ def handle_csrf_error(error):
     """Expired/invalid form token — send the user back with a message."""
     flash('That form expired or was invalid. Please try again.', 'error')
     return redirect(request.referrer or url_for('index'))
+
+
+@app.errorhandler(404)
+def handle_not_found(error):
+    if request.path.startswith('/api/'):
+        return jsonify(error='not found'), 404
+    return render_template('error.html', code=404,
+                           message="That page doesn't exist."), 404
+
+
+@app.errorhandler(500)
+def handle_server_error(error):
+    original = getattr(error, 'original_exception', None)
+    app.logger.error('unhandled error on %s: %s', request.path, error, exc_info=original)
+    if request.path.startswith('/api/'):
+        return jsonify(error='internal server error'), 500
+    return render_template('error.html', code=500,
+                           message='Something went wrong on our side. The error has been logged.'), 500
 
 
 if __name__ == '__main__':

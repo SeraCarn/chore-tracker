@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-body text-center py-5">
+                <div class="game-controller-icon mb-3" style="font-size: 3rem;">
+                    <i class="fas fa-ghost"></i>
+                </div>
+                <h2 class="text-glow mb-3">{{ code }}</h2>
+                <p class="lead text-muted">{{ message }}</p>
+                <a href="{{ url_for('index') }}" class="btn btn-primary">
+                    <i class="fas fa-home me-2"></i>Back to the dashboard
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -336,7 +336,10 @@ class AuthTests(unittest.TestCase):
     def test_static_assets_are_public(self):
         # the login page itself needs the stylesheet before the user is logged in
         response = self.client.get("/static/vendor/bootstrap/css/bootstrap.min.css")
-        self.assertEqual(response.status_code, 200)
+        try:
+            self.assertEqual(response.status_code, 200)
+        finally:
+            response.close()
 
     def test_wrong_password_is_rejected_and_right_one_logs_in(self):
         bad = self.client.post("/login", data={"password": "wrong"})
@@ -366,6 +369,38 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(ChoreCompletion.query.count(), 0)
 
 
+class ErrorPageTests(Base):
+
+    def test_unknown_page_renders_the_error_template(self):
+        response = self.client.get("/definitely-not-a-page")
+        self.assertEqual(response.status_code, 404)
+        html = response.get_data(as_text=True)
+        self.assertIn("404", html)
+        self.assertIn("Back to the dashboard", html)
+
+    def test_unknown_api_path_returns_json_404(self):
+        response = self.client.get("/api/nope")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.get_json(), {"error": "not found"})
+
+    def test_500_handler_logs_and_renders_error_page(self):
+        from werkzeug.exceptions import InternalServerError
+        from chore_tracker.app import handle_server_error
+        with self.assertLogs(app.logger, level="ERROR") as logs, app.test_request_context("/"):
+            body, status = handle_server_error(InternalServerError())
+        self.assertEqual(status, 500)
+        self.assertIn("Something went wrong", body)
+        self.assertTrue(any("unhandled error on /" in line for line in logs.output), logs.output)
+
+    def test_500_handler_returns_json_for_api_paths(self):
+        from werkzeug.exceptions import InternalServerError
+        from chore_tracker.app import handle_server_error
+        with self.assertLogs(app.logger, level="ERROR"), app.test_request_context("/api/points"):
+            body, status = handle_server_error(InternalServerError())
+        self.assertEqual(status, 500)
+        self.assertEqual(body.get_json(), {"error": "internal server error"})
+
+
 class StaticAssetTests(Base):
     """Bootstrap and Font Awesome are vendored — no CDN, works on a LAN-only box."""
 
@@ -378,7 +413,11 @@ class StaticAssetTests(Base):
 
     def test_vendored_assets_are_served(self):
         for asset in self.ASSETS:
-            self.assertEqual(self.client.get(asset).status_code, 200, asset)
+            response = self.client.get(asset)
+            try:
+                self.assertEqual(response.status_code, 200, asset)
+            finally:
+                response.close()
 
     def test_pages_do_not_reference_any_external_asset(self):
         html = self.client.get("/").get_data(as_text=True)
