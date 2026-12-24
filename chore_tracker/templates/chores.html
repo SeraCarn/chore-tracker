@@ -151,11 +151,11 @@ Example: 'Defeated the messy bed monster in record time!'"></textarea>
                 <div class="game-controller-icon mb-2">
                     <i class="fas fa-chart-line"></i>
                 </div>
-                <h6 class="card-title">Weekly Progress</h6>
+                <h6 class="card-title">Last 7 Days</h6>
                 <div class="progress mt-3">
-                    <div class="progress-bar bg-info" style="width: 65%"></div>
+                    <div class="progress-bar bg-info" style="width: {{ [week_completions * 100 / 7, 100]|min|round|int }}%"></div>
                 </div>
-                <small class="text-muted">3/5 quests completed this week</small>
+                <small class="text-muted">{{ week_completions }} quest{{ '' if week_completions == 1 else 's' }} completed · {{ week_points }} points earned</small>
             </div>
         </div>
     </div>
@@ -166,8 +166,8 @@ Example: 'Defeated the messy bed monster in record time!'"></textarea>
                     <i class="fas fa-medal"></i>
                 </div>
                 <h6 class="card-title">Streak Counter</h6>
-                <h4 class="text-glow">3 days</h4>
-                <small class="text-muted">Keep the momentum going!</small>
+                <h4 class="text-glow">{{ streak_days }} day{{ '' if streak_days == 1 else 's' }}</h4>
+                <small class="text-muted">{{ 'Keep the momentum going!' if streak_days else 'Complete a quest to start a streak.' }}</small>
             </div>
         </div>
     </div>

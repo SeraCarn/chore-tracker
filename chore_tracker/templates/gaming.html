@@ -114,14 +114,14 @@
                     <i class="fas fa-game-console"></i>
                 </div>
                 <h2 class="text-glow mb-2">{{ active_session.remaining_minutes }} of {{ active_session.duration_minutes }} minutes left</h2>
-                <p class="lead text-muted">Ends at {{ active_session.ends_at.strftime('%H:%M') }}</p>
+                <p class="lead text-muted">Ends at {{ active_session.ends_at|localtime('%H:%M') }}</p>
                 
                 <div class="row justify-content-center mb-4">
                     <div class="col-md-6">
                         <div class="card bg-dark border-secondary">
                             <div class="card-body">
                                 <h6 class="text-muted">Session Started</h6>
-                                <p class="mb-0">{{ active_session.started_at.strftime('%H:%M') }}</p>
+                                <p class="mb-0">{{ active_session.started_at|localtime('%H:%M') }}</p>
                             </div>
                         </div>
                     </div>
@@ -162,7 +162,7 @@
                             </div>
                             <div class="flex-grow-1">
                                 <strong>{{ session.used_minutes }} of {{ session.duration_minutes }} min</strong><br>
-                                <small class="text-muted">{{ session.started_at.strftime('%m/%d %H:%M') }}</small>
+                                <small class="text-muted">{{ session.started_at|localtime('%m/%d %H:%M') }}</small>
                             </div>
                             <div>
                                 {% if session.ended_at %}
@@ -189,7 +189,7 @@
             </div>
         </div>
 
-        <!-- Gaming Stats -->
+        <!-- Gaming Stats (real numbers) -->
         <div class="card mt-3">
             <div class="card-header bg-info text-white">
                 <h6 class="mb-0">
@@ -197,79 +197,29 @@
                 </h6>
             </div>
             <div class="card-body">
-                <div class="mb-3">
-                    <div class="d-flex justify-content-between mb-2">
-                        <span>Total Gaming Time</span>
-                        <span class="text-glow">{{ (recent_sessions|sum(attribute='duration_minutes')) if recent_sessions else 0 }} min</span>
-                    </div>
-                    <div class="progress">
-                        <div class="progress-bar bg-info" style="width: {{ ((recent_sessions|sum(attribute='duration_minutes')) / 300 * 100) if recent_sessions else 0 }}%"></div>
-                    </div>
+                <div class="d-flex justify-content-between mb-2">
+                    <span>Total time played</span>
+                    <span class="text-glow">{{ total_gaming_minutes }} min</span>
                 </div>
-                <div class="mb-3">
-                    <div class="d-flex justify-content-between mb-2">
-                        <span>Sessions This Week</span>
-                        <span class="text-glow">{{ recent_sessions|length }}</span>
-                    </div>
-                    <div class="progress">
-                        <div class="progress-bar bg-success" style="width: {{ (recent_sessions|length / 7 * 100) if recent_sessions else 0 }}%"></div>
-                    </div>
+                <div class="d-flex justify-content-between mb-2">
+                    <span>Sessions in the last 7 days</span>
+                    <span class="text-glow">{{ sessions_this_week }}</span>
                 </div>
-                <div class="text-center mt-3">
-                    <button class="btn btn-outline-info btn-sm">
-                        <i class="fas fa-chart-line me-2"></i>View Full Stats
-                    </button>
+                <div class="d-flex justify-content-between mb-2">
+                    <span>Rate</span>
+                    <span class="text-muted">1 minute = {{ points_per_minute }} points</span>
                 </div>
-            </div>
-        </div>
-
-        <!-- Game Recommendations -->
-        <div class="card mt-3">
-            <div class="card-header">
-                <h6 class="mb-0">
-                    <i class="fas fa-lightbulb me-2 text-glow-pink"></i>Gaming Tips
-                </h6>
-            </div>
-            <div class="card-body">
-                <div class="mb-3">
-                    <div class="alert alert-info bg-dark border-info text-light">
-                        <i class="fas fa-bell me-2"></i>
-                        <strong>Pro Tip:</strong> Earn bonus points by doing multiple chores in a row!
-                    </div>
+                {% if daily_bonus_points and daily_bonus_points > 0 %}
+                <div class="alert alert-info bg-dark border-info text-light mb-0 mt-3">
+                    <i class="fas fa-gift me-2"></i>
+                    <strong>Daily bonus:</strong> +{{ daily_bonus_points }} points once a day on your first visit.
                 </div>
-                <div class="mb-3">
-                    <div class="alert alert-warning bg-dark border-warning text-light">
-                        <i class="fas fa-clock me-2"></i>
-                        <strong>Time Management:</strong> Plan your gaming sessions around your schedule.
-                    </div>
-                </div>
-                <div class="text-center">
-                    <button class="btn btn-outline-primary btn-sm">
-                        <i class="fas fa-magic me-2"></i>Get More Tips
-                    </button>
-                </div>
+                {% endif %}
             </div>
         </div>
     </div>
 </div>
 
-<!-- Achievement Unlocked Modal -->
-<div class="modal fade" id="achievementModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-sm modal-dialog-centered">
-        <div class="modal-content border-0 text-center">
-            <div class="modal-body py-4">
-                <div class="game-controller-icon mb-3" style="font-size: 3rem;">
-                    <i class="fas fa-trophy text-warning"></i>
-                </div>
-                <h5 class="text-glow">Achievement Unlocked!</h5>
-                <p class="text-muted mb-3">First Gaming Session</p>
-                <button class="btn btn-primary btn-sm" data-bs-dismiss="modal">
-                    <i class="fas fa-check me-2"></i>Got it!
-                </button>
-            </div>
-        </div>
-    </div>
-</div>
 {% endblock %}
 
 {% block scripts %}
@@ -320,13 +270,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
     
-    // Simulate achievement unlock for first time users
-    {% if not recent_sessions %}
-    setTimeout(() => {
-        const achievementModal = new bootstrap.Modal(document.getElementById('achievementModal'));
-        achievementModal.show();
-    }, 2000);
-    {% endif %}
 });
 </script>
 <style>

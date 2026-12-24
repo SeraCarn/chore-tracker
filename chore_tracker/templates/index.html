@@ -40,6 +40,27 @@
     </div>
 </div>
 
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-body d-flex flex-wrap justify-content-around text-center">
+                <div class="px-3 py-2">
+                    <h4 class="text-glow mb-0">{{ week_completions }}</h4>
+                    <small class="text-muted">quests in the last 7 days</small>
+                </div>
+                <div class="px-3 py-2">
+                    <h4 class="text-glow mb-0">{{ week_points }}</h4>
+                    <small class="text-muted">points earned in the last 7 days</small>
+                </div>
+                <div class="px-3 py-2">
+                    <h4 class="text-glow mb-0">{{ streak_days }}</h4>
+                    <small class="text-muted">day streak</small>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="row">
     <div class="col-lg-8">
         <div class="card">
@@ -73,7 +94,7 @@
                                         <br>
                                         <small class="text-muted">
                                             <i class="fas fa-clock me-1"></i>
-                                            {{ completion.completed_at.strftime('%m/%d %H:%M') }}
+                                            {{ completion.completed_at|localtime('%m/%d %H:%M') }}
                                         </small>
                                     </div>
                                 </div>
@@ -117,11 +138,11 @@
                             <i class="fas fa-game-console"></i>
                         </div>
                         <h3 class="text-glow-green mb-2">{{ active_session.remaining_minutes }} min left</h3>
-                        <p class="lead">of {{ active_session.duration_minutes }} booked — ends at {{ active_session.ends_at.strftime('%H:%M') }}</p>
+                        <p class="lead">of {{ active_session.duration_minutes }} booked — ends at {{ active_session.ends_at|localtime('%H:%M') }}</p>
                         <div class="mb-3">
                             <small class="text-muted">
                                 <i class="fas fa-calendar me-1"></i>
-                                Started: {{ active_session.started_at.strftime('%H:%M') }}
+                                Started: {{ active_session.started_at|localtime('%H:%M') }}
                             </small>
                         </div>
                         <form action="/end_gaming/{{ active_session.id }}" method="post">
@@ -191,68 +212,38 @@
     </div>
 </div>
 
-<!-- Achievement Badges -->
+{% if top_chores %}
+<!-- Most completed quests (real data) -->
 <div class="row mt-4">
     <div class="col-12">
         <div class="card">
             <div class="card-header">
                 <h5 class="mb-0">
-                    <i class="fas fa-trophy me-2 text-glow"></i>Achievement Badges
+                    <i class="fas fa-trophy me-2 text-glow"></i>Most Completed Quests
                 </h5>
             </div>
             <div class="card-body">
                 <div class="row">
-                    <div class="col-md-3 mb-3">
-                        <div class="text-center">
-                            <div class="avatar-glow rounded-circle p-3 d-inline-block mb-2">
-                                <i class="fas fa-bed chore-icon"></i>
-                            </div>
-                            <br>
-                            <small>Master of Making Beds</small>
-                            <div class="progress mt-1" style="height: 5px;">
-                                <div class="progress-bar bg-info" style="width: 80%"></div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-md-3 mb-3">
-                        <div class="text-center">
-                            <div class="avatar-glow rounded-circle p-3 d-inline-block mb-2">
-                                <i class="fas fa-dishwasher chore-icon"></i>
-                            </div>
-                            <br>
-                            <small>Dishwashing Champion</small>
-                            <div class="progress mt-1" style="height: 5px;">
-                                <div class="progress-bar bg-info" style="width: 60%"></div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-md-3 mb-3">
-                        <div class="text-center">
-                            <div class="avatar-glow rounded-circle p-3 d-inline-block mb-2">
-                                <i class="fas fa-broom chore-icon"></i>
-                            </div>
-                            <br>
-                            <small>Cleaning Conqueror</small>
-                            <div class="progress mt-1" style="height: 5px;">
-                                <div class="progress-bar bg-info" style="width: 40%"></div>
-                            </div>
-                        </div>
-                    </div>
+                    {% set top_count = top_chores[0][1] if top_chores[0][1] else 1 %}
+                    {% for name, done in top_chores %}
                     <div class="col-md-3 mb-3">
                         <div class="text-center">
                             <div class="avatar-glow rounded-circle p-3 d-inline-block mb-2">
                                 <i class="fas fa-star chore-icon"></i>
                             </div>
                             <br>
-                            <small>Gaming Guardian</small>
+                            <small>{{ name }}</small>
                             <div class="progress mt-1" style="height: 5px;">
-                                <div class="progress-bar bg-info" style="width: 20%"></div>
+                                <div class="progress-bar bg-info" style="width: {{ (done / top_count * 100)|round|int }}%"></div>
                             </div>
+                            <small class="text-muted">{{ done }}×</small>
                         </div>
                     </div>
+                    {% endfor %}
                 </div>
             </div>
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}

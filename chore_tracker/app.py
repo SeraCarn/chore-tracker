@@ -2,6 +2,7 @@ import hmac
 import math
 import os
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from flask import (Flask, flash, jsonify, redirect, render_template, request,
                    session, url_for)
@@ -26,6 +27,24 @@ app = Flask(__name__)
 def utcnow():
     """Naive UTC 'now' — the database stores naive UTC datetimes."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def display_timezone():
+    """Timezone for displayed timestamps and day boundaries (TZ env, else local)."""
+    name = os.environ.get('TZ')
+    if name:
+        try:
+            return ZoneInfo(name)
+        except Exception:
+            pass
+    return datetime.now().astimezone().tzinfo
+
+
+def to_local(value):
+    """Convert a naive-UTC datetime to the display timezone (None-safe)."""
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc).astimezone(display_timezone())
 
 
 def validate_positive_int(value, default=0):
@@ -285,6 +304,77 @@ def get_total_points():
     return points_summary()['available_points']
 
 
+@app.template_filter('localtime')
+def localtime_filter(value, fmt='%Y-%m-%d %H:%M'):
+    """Render a naive-UTC database datetime in the display timezone."""
+    local = to_local(value)
+    return local.strftime(fmt) if local is not None else ''
+
+
+def completion_stats(now=None):
+    """Real numbers for the 'this week' / streak cards (no fabricated values)."""
+    now = now or utcnow()
+    week_ago = now - timedelta(days=7)
+
+    week_rows = db.session.query(ChoreCompletion.points_awarded, Chore.points_value) \
+        .join(Chore, Chore.id == ChoreCompletion.chore_id) \
+        .filter(ChoreCompletion.completed_at >= week_ago).all()
+    week_points = sum(int(awarded if awarded is not None else (chore_points or 0))
+                      for awarded, chore_points in week_rows)
+
+    # Streak: consecutive local calendar days (ending today or yesterday) with
+    # at least one completion.
+    completed_days = {to_local(row[0]).date()
+                      for row in db.session.query(ChoreCompletion.completed_at).all() if row[0]}
+    streak = 0
+    if completed_days:
+        today = to_local(now).date()
+        cursor = today if today in completed_days else today - timedelta(days=1)
+        while cursor in completed_days:
+            streak += 1
+            cursor -= timedelta(days=1)
+
+    return {'week_completions': len(week_rows), 'week_points': week_points, 'streak_days': streak}
+
+
+def gaming_stats(now=None):
+    """Totals for the gaming page: minutes actually played, sessions this week."""
+    now = now or utcnow()
+    week_ago = now - timedelta(days=7)
+    total_minutes = sum(session.used_minutes for session in GamingSession.query.all())
+    sessions_week = GamingSession.query.filter(GamingSession.ended_at >= week_ago).count()
+    return {'total_gaming_minutes': int(total_minutes), 'sessions_this_week': sessions_week}
+
+
+def top_chores(limit=4):
+    """Most-completed chores, for the dashboard leaderboard."""
+    return db.session.query(Chore.name, func.count(ChoreCompletion.id).label('done')) \
+        .join(ChoreCompletion, ChoreCompletion.chore_id == Chore.id) \
+        .group_by(Chore.id) \
+        .order_by(func.count(ChoreCompletion.id).desc(), Chore.name) \
+        .limit(limit).all()
+
+
+def database_info():
+    """What the admin System Information modal shows — measured, not made up."""
+    url = db.engine.url
+    backend = url.get_backend_name()
+    size_kb = None
+    if backend == 'sqlite' and url.database and url.database != ':memory:':
+        try:
+            size_kb = round(os.path.getsize(url.database) / 1024, 1)
+        except OSError:
+            size_kb = None
+    return {
+        'backend': backend,
+        'path': url.database,
+        'size_kb': size_kb,
+        'chores': Chore.query.count(),
+        'completions': ChoreCompletion.query.count(),
+        'sessions': GamingSession.query.count(),
+    }
+
+
 def used_minutes_between(started_at, ended_at, cap):
     """Whole minutes elapsed between two naive-UTC datetimes, rounded up, capped."""
     if not started_at:
@@ -382,6 +472,7 @@ def index():
     summary = points_summary()
     recent_completions = ChoreCompletion.query.order_by(ChoreCompletion.completed_at.desc()).limit(10).all()
     active_session = GamingSession.query.filter_by(is_active=True).first()
+    stats = completion_stats()
     return render_template('index.html',
                            total_points=summary['available_points'],
                            earned_points=summary['earned'],
@@ -390,13 +481,21 @@ def index():
                            available_minutes=summary['available_minutes'],
                            points_per_minute=summary['points_per_minute'],
                            recent_completions=recent_completions,
-                           active_session=active_session)
+                           active_session=active_session,
+                           week_completions=stats['week_completions'],
+                           week_points=stats['week_points'],
+                           streak_days=stats['streak_days'],
+                           top_chores=top_chores())
 
 
 @app.route('/chores')
 def chores():
     chores = Chore.query.filter_by(is_active=True).all()
-    return render_template('chores.html', chores=chores)
+    stats = completion_stats()
+    return render_template('chores.html', chores=chores,
+                           week_completions=stats['week_completions'],
+                           week_points=stats['week_points'],
+                           streak_days=stats['streak_days'])
 
 
 @app.route('/complete_chore/<int:chore_id>', methods=['POST'])
@@ -420,6 +519,8 @@ def complete_chore(chore_id):
 def gaming():
     finalize_gaming_sessions()
     summary = points_summary()
+    settings = get_settings()
+    stats = gaming_stats()
     active_session = GamingSession.query.filter_by(is_active=True).first()
     recent_sessions = GamingSession.query.filter_by(is_active=False) \
         .order_by(GamingSession.ended_at.desc()).limit(10).all()
@@ -428,6 +529,9 @@ def gaming():
                            available_points=summary['available_points'],
                            available_minutes=summary['available_minutes'],
                            points_per_minute=summary['points_per_minute'],
+                           daily_bonus_points=settings.daily_bonus_points,
+                           total_gaming_minutes=stats['total_gaming_minutes'],
+                           sessions_this_week=stats['sessions_this_week'],
                            active_session=active_session,
                            recent_sessions=recent_sessions)
 
@@ -490,7 +594,7 @@ def end_gaming(session_id):
 def admin():
     chores = Chore.query.all()
     settings = get_settings()
-    return render_template('admin.html', chores=chores, settings=settings)
+    return render_template('admin.html', chores=chores, settings=settings, db_info=database_info())
 
 
 @app.route('/settings', methods=['POST'])

@@ -149,7 +149,7 @@
                                     </td>
                                     <td>
                                         <small class="text-muted">
-                                            {{ chore.created_at.strftime('%Y-%m-%d') }}
+                                            {{ chore.created_at|localtime('%Y-%m-%d') }}
                                         </small>
                                     </td>
                                     <td class="text-nowrap">
@@ -308,26 +308,7 @@
             </div>
         </div>
         
-        <div class="card mt-3">
-            <div class="card-body text-center">
-                <h6 class="card-title mb-3">
-                    <i class="fas fa-tools me-2 text-glow"></i>System Tools
-                </h6>
-                <div class="d-grid gap-2">
-                    <button class="btn btn-outline-info btn-sm">
-                        <i class="fas fa-download me-2"></i>Export Data
-                    </button>
-                    <button class="btn btn-outline-warning btn-sm">
-                        <i class="fas fa-upload me-2"></i>Import Quests
-                    </button>
-                    <button class="btn btn-outline-danger btn-sm">
-                        <i class="fas fa-trash me-2"></i>Reset System
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Quick Actions -->
+<!-- Quick Actions -->
         <div class="card mt-3">
             <div class="card-header bg-gradient text-white">
                 <h6 class="mb-0">
@@ -380,18 +361,21 @@
             <div class="modal-body">
                 <div class="row">
                     <div class="col-md-6">
-                        <h6>Database Status</h6>
-                        <p class="text-success">
-                            <i class="fas fa-check-circle me-2"></i>
-                            Connected and optimized
+                        <h6>Database</h6>
+                        <p class="text-success mb-1">
+                            <i class="fas fa-database me-2"></i>{{ db_info.backend }}
+                        </p>
+                        <p class="text-muted small mb-0">
+                            {{ db_info.path }}{% if db_info.size_kb %} · {{ db_info.size_kb }} KB{% endif %}
                         </p>
                     </div>
                     <div class="col-md-6">
-                        <h6>Last Backup</h6>
-                        <p class="text-muted">
-                            <i class="fas fa-calendar me-2"></i>
-                            2 hours ago
-                        </p>
+                        <h6>Records</h6>
+                        <ul class="list-unstyled small mb-0">
+                            <li>Quests: {{ db_info.chores }}</li>
+                            <li>Completions: {{ db_info.completions }}</li>
+                            <li>Gaming sessions: {{ db_info.sessions }}</li>
+                        </ul>
                     </div>
                 </div>
             </div>
