@@ -1,47 +1,100 @@
 # Chore Tracker with Gaming Rewards
 
-A fun web application that helps you track household chores and rewards you with gaming time!
+A fun web application that helps you track household chores and rewards you with gaming time.
 
 ## Features
 
-🎮 **Gaming Time Rewards**: Complete chores to earn points, then use those points for gaming time
+🎮 **Gaming Time Rewards** — Complete chores to earn points, then spend those points on gaming time
 
-🧹 **Chore Tracking**: Add, track, and complete various household chores
+🧹 **Chore Tracking** — Add and complete household chores from a simple quest list
 
-📊 **Progress Dashboard**: See your total points, available gaming time, and recent completions
+📊 **Progress Dashboard** — Total points, available gaming time, recent completions
 
-⚙️ **Admin Panel**: Manage chores, set point values, and configure reward settings
+⚙️ **Admin Panel** — Add chores and set point values
 
-## Quick Start
+🔐 **Login gate** — A shared household password protects the app; forms are CSRF-protected and rate-limited
 
-1. **Install Dependencies**
-   ```bash
-   cd chore_tracker
-   pip install -r requirements.txt
-   ```
+## Quick Start (Docker — recommended)
 
-2. **Setup the Application**
-   ```bash
-   python setup.py
-   ```
+```bash
+cd chore-tracker
+./deploy.sh
+```
 
-3. **Run the Application**
-   ```bash
-   python app.py
-   ```
+`deploy.sh` builds the image, generates `SECRET_KEY` and `APP_PASSWORD` into a `.env` file (mode 600), starts the stack and waits for the health check. It prints the generated login password:
 
-4. **Open your browser** and go to `http://localhost:5000`
+```
+⚠ Web login password: xxxxxxxxxxxxxxxx
+📍 Open your browser to: http://localhost:5000
+```
+
+Open `http://localhost:5000` and log in with that password (also stored in `.env` as `APP_PASSWORD` — change it there and restart to rotate).
+
+### Manual Docker start
+
+```bash
+cp .env.example .env          # then set SECRET_KEY and APP_PASSWORD
+mkdir -p chore_data logs
+docker compose up -d --build
+docker compose ps             # should show (healthy)
+docker compose logs -f
+```
+
+The container runs `gunicorn` (2 workers) on port 5000, exposes `/healthz` for the Docker health check, and keeps its SQLite database at `/app/data/chore_tracker.db` → the `chore_data/` folder on the host.
+
+Stop with `docker compose down`; `./cleanup.sh` stops it and optionally removes images and data.
+
+## Quick Start (local, no Docker)
+
+```bash
+cd chore_tracker
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+
+export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+export APP_PASSWORD="choose-a-password"
+
+python setup.py               # optional: seeds the default chores
+python app.py                 # Flask dev server → http://localhost:5000
+```
+
+`./start_app.sh` does the venv + environment setup for you and starts the dev server on port 5000 (it uses `APP_PASSWORD=dev` if none is exported).
+
+For anything beyond local hacking, use the Docker path or run the WSGI entrypoint directly:
+
+```bash
+gunicorn --bind 0.0.0.0:5000 --workers 2 --threads 2 --preload wsgi:app
+```
+
+## Configuration
+
+All settings are environment variables (see `.env.example`):
+
+| Variable | Default | Notes |
+|---|---|---|
+| `SECRET_KEY` | — | **Required** outside debug mode. Signs session cookies. Generate with `python3 -c "import secrets; print(secrets.token_hex(32))"`. |
+| `APP_PASSWORD` | — | **Required** outside debug mode. The shared login password. |
+| `FLASK_DEBUG` | `False` | Enables the Werkzeug debugger — never `true` in production. When `true`, `SECRET_KEY` and `APP_PASSWORD` become optional. |
+| `DATABASE_URL` | `sqlite:///<instance>/chore_tracker.db` | Docker: `sqlite:////app/data/chore_tracker.db`. Relative SQLite paths are resolved against the instance directory. |
+| `POINTS_PER_MINUTE` | `10` | Points needed for 1 minute of gaming. |
+| `DAILY_BONUS_POINTS` | `20` | Reserved — daily bonus is not applied yet (see Known issues). |
+| `SESSION_COOKIE_SECURE` | `False` | Set `true` only when serving over HTTPS. |
+| `FLASK_RUN_HOST` / `FLASK_RUN_PORT` | `0.0.0.0` / `5000` | Used by `python app.py`. |
+
+The app refuses to start when `SECRET_KEY` or `APP_PASSWORD` is missing outside debug mode — that is deliberate.
 
 ## How It Works
 
-1. **Complete Chores**: Go to the "Chores" section and mark chores as completed
-2. **Earn Points**: Each chore has a point value that you earn when completed
-3. **Get Gaming Time**: Use your points to get minutes of gaming time (configurable ratio)
-4. **Track Progress**: See your progress on the dashboard and manage active gaming sessions
+1. **Complete Chores** — Go to Quests and mark a chore as completed
+2. **Earn Points** — Each chore has a point value that you earn when completed
+3. **Get Gaming Time** — Start a gaming session using your available minutes
+4. **Track Progress** — See your points and recent activity on the dashboard
 
 ## Default Chores
 
-The app comes with these default chores:
+Seeded by `python setup.py` (local runs only — a fresh container starts with no chores, add them in the Admin panel):
+
 - Make Bed (5 points)
 - Do Dishes (10 points)
 - Vacuum Living Room (15 points)
@@ -53,51 +106,56 @@ The app comes with these default chores:
 - Clean Room (15 points)
 - Help with Dinner (10 points)
 
-## Customization
-
-- **Add Chores**: Use the Admin panel to add new chores with custom point values
-- **Adjust Rewards**: Change how many points are needed for each minute of gaming
-- **Daily Bonuses**: Set up daily login bonuses
-
 ## Tech Stack
 
-- **Backend**: Flask (Python)
-- **Database**: SQLite with SQLAlchemy ORM
+- **Backend**: Flask 3.1, gunicorn (WSGI)
+- **Database**: SQLite with SQLAlchemy ORM (Flask-SQLAlchemy)
+- **Security**: Flask-WTF CSRF protection, Flask-Limiter rate limiting, session login
 - **Frontend**: HTML, Bootstrap 5, Font Awesome
-- **Styling**: Custom CSS with gradients and animations
 
-## Files Structure
+## Project Layout
 
 ```
-chore_tracker/
-├── app.py              # Main Flask application
-├── setup.py            # Setup script with default data
-├── requirements.txt    # Python dependencies
-├── templates/          # HTML templates
-│   ├── base.html       # Base template with navigation
-│   ├── index.html      # Dashboard
-│   ├── chores.html     # Chore list and completion
-│   ├── gaming.html     # Gaming time management
-│   └── admin.html      # Admin panel
-└── chore_tracker.db    # SQLite database (created on first run)
+chore-tracker/
+├── Dockerfile              # python:3.12-slim image, gunicorn CMD, /healthz check
+├── docker-compose.yml      # service, volume, required env (SECRET_KEY, APP_PASSWORD)
+├── wsgi.py                 # WSGI entrypoint (gunicorn wsgi:app)
+├── deploy.sh               # one-command Docker deployment (generates .env)
+├── cleanup.sh              # stop and optionally remove data/images
+├── backup_db.sh            # database backup utility
+├── start_app.sh            # local dev launcher (venv + dev secrets)
+├── .env.example            # documented environment variables
+├── chore_tracker/
+│   ├── app.py              # Flask application: routes, auth gate, CSRF, limiter
+│   ├── config.py           # environment-driven configuration
+│   ├── setup.py            # schema + default chores seeding
+│   ├── requirements.txt
+│   └── templates/          # base, index, chores, gaming, admin, login
+└── tests/                  # test suite (see Known issues)
 ```
 
-## Future Enhancements
+Data locations, when running the app: container → `chore_data/chore_tracker.db` (volume), local → `chore_tracker/instance/chore_tracker.db` (override with `DATABASE_URL`).
 
-- Mobile app version
-- Multi-user support for families
-- Weekly/monthly challenges
-- Achievement system
-- Integration with gaming platforms
-- Notifications and reminders
+## Known Issues
+
+The current state of production-readiness work is tracked in the GitHub issues:
+
+- **#1** — tracker for the full review; logic bugs and engineering items are still open (points are not deducted when a gaming session starts, gaming sessions have no timer enforcement, the Admin settings form does not save, etc.)
+- `tests/` does not currently run green (`get_total_points()` is called outside an application context)
 
 ## Troubleshooting
 
-**Database Issues**: If you encounter database errors, try deleting the `chore_tracker.db` file and running `python setup.py` again.
+**`RuntimeError: SECRET_KEY is not set` / `APP_PASSWORD is not set`** — export both (see Configuration) or run `./deploy.sh`, which generates them into `.env`.
 
-**Port Already In Use**: If port 5000 is busy, edit `app.py` and change `app.run(debug=True)` to `app.run(debug=True, port=5001)`.
+**Port 5000 already in use** — Docker: change the mapping in `docker-compose.yml` to `"8080:5000"` and restart. Local: `FLASK_RUN_PORT=5001 python app.py`.
 
-**Permission Errors**: Make sure you have write permissions in the directory for the database file.
+**Container keeps restarting** — check `docker compose logs`; the app exits at start-up if `SECRET_KEY`/`APP_PASSWORD` are missing or the database path is not writable.
+
+**Container shows `unhealthy`** — probe it by hand: `curl http://localhost:5000/healthz` should return `{"status":"ok"}`. If it does, give the first health check a moment after `up` (start period is 20s).
+
+**Login page keeps coming back after logging in** — you are probably serving over plain HTTP with `SESSION_COOKIE_SECURE=true`; set it back to `False` (it is only for HTTPS deployments).
+
+**Database problems (local)** — delete `chore_tracker/instance/chore_tracker.db` and run `python setup.py` again to reseed.
 
 ## License
 

@@ -100,14 +100,19 @@ Deploy the Chore Tracker application in seconds with Docker:
 ## 🔧 Configuration Options
 
 ### Environment Variables
+
+Set in `.env` (created by `deploy.sh`, or copy `.env.example`) — `docker compose` reads it automatically:
+
 ```bash
-# In .env file or docker-compose.yml
-FLASK_ENV=production          # Environment mode
-FLASK_DEBUG=False            # Debug mode
-DATABASE_URL=sqlite:///data/chore_tracker.db  # DB location
-FLASK_RUN_HOST=0.0.0.0       # Bind address
-FLASK_RUN_PORT=5000          # Port number
+SECRET_KEY=...                               # REQUIRED — session signing key (deploy.sh generates one)
+APP_PASSWORD=...                             # REQUIRED — shared login password for the web UI
+FLASK_DEBUG=False                            # Never true in production
+DATABASE_URL=sqlite:////app/data/chore_tracker.db   # Absolute path inside the container
+SESSION_COOKIE_SECURE=False                  # true only when serving over HTTPS
 ```
+
+`docker compose` refuses to start if `SECRET_KEY` or `APP_PASSWORD` is missing. The app itself also
+refuses to boot without them outside debug mode.
 
 ### Custom Database Location
 ```yaml
@@ -132,17 +137,20 @@ ports:
 
 ### Database Migration
 ```bash
-# Backup current data
-./backup_db.sh
+# Backup current data (the DB lives on the host in chore_data/)
+cp chore_data/chore_tracker.db "backups/chore_tracker_$(date +%F).db"
 
 # Update application
-docker-compose down
+docker compose down
 # Update your code...
-docker-compose up -d --build
+docker compose up -d --build
 
 # Restore if needed
-cp backups/latest_backup.db chore_data/chore_tracker.db
+cp backups/chore_tracker_YYYY-MM-DD.db chore_data/chore_tracker.db
 ```
+
+Note: `backup_db.sh` is a stub at the moment — it copies from the wrong directory and does not
+report failure (tracked in issue #1). Use the `cp` command above until it is fixed.
 
 ### Multi-Instance Deployment
 ```yaml
@@ -165,8 +173,8 @@ services:
 
 ### Health Check
 ```bash
-# Manual health check
-curl http://localhost:5000/
+# Manual health check (no login required)
+curl http://localhost:5000/healthz
 
 # Docker health status
 docker-compose ps

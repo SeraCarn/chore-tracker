@@ -3,9 +3,15 @@
 ## 🎮 Getting Started
 
 ```bash
+# Docker (recommended) — generates secrets, prints the login password
+./deploy.sh
+# → http://localhost:5000  (log in with the printed password / APP_PASSWORD in .env)
+
+# or local dev — login password is "dev"
 ./start_app.sh
 ```
-Visit: http://localhost:5000
+Visit: http://localhost:5000 — every page asks for the password first.
+`/healthz` is the one endpoint that needs no login.
 
 ## 📋 URL Reference
 
@@ -17,7 +23,7 @@ Visit: http://localhost:5000
 ## 🎯 Point System
 
 - **Default**: 10 points = 1 minute of gaming
-- **Configurable**: Change in Admin panel
+- **Configurable**: via the `POINTS_PER_MINUTE` environment variable (the Admin settings form does not save yet — see issue #1)
 - **Earn Points**: Complete chores to earn points
 - **Spend Points**: Use for gaming sessions
 
@@ -44,8 +50,8 @@ Visit: http://localhost:5000
 3. Click "Add Chore"
 
 ### Settings
-- **Points per Minute**: How many points needed for 1 minute of gaming
-- **Daily Bonus**: Bonus points for daily login
+- **Points per Minute**: `POINTS_PER_MINUTE` env var (the Admin screen's save button is not wired up yet)
+- **Daily Bonus**: `DAILY_BONUS_POINTS` env var (not applied yet — see issue #1)
 
 ## 💡 Tips
 
@@ -57,7 +63,7 @@ Visit: http://localhost:5000
 ## 🚀 Commands
 
 ```bash
-# Start app with setup
+# Start app with setup (local dev — sets SECRET_KEY/APP_PASSWORD=dev for you)
 ./start_app.sh
 
 # Manual setup
@@ -67,8 +73,15 @@ source venv/bin/activate
 pip install -r requirements.txt
 python3 setup.py
 
-# Start app
+# Required before python3 app.py (the app refuses to boot without them)
+export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+export APP_PASSWORD="choose-a-password"
+
+# Start app (dev server, http://localhost:5000)
 python3 app.py
+
+# Docker
+./deploy.sh
 
 # Demo mode
 ./demo.sh

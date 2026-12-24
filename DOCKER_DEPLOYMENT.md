@@ -7,16 +7,20 @@ This guide will help you deploy the Chore Tracker application using Docker and D
 ### 1. Build and Run with Docker Compose (Recommended)
 
 ```bash
-# Clone or navigate to the project directory
-cd chore_tracker_docker
+cd chore-tracker
 
-# Build and start the application
-docker-compose up -d
+# Generate secrets and start (creates .env with SECRET_KEY + APP_PASSWORD)
+./deploy.sh
+
+# Or do it by hand:
+cp .env.example .env    # then edit SECRET_KEY and APP_PASSWORD
+mkdir -p chore_data logs
+docker compose up -d --build
 
 # View logs
-docker-compose logs -f
+docker compose logs -f
 
-# Open your browser to http://localhost:5000
+# Open your browser to http://localhost:5000 and log in with APP_PASSWORD
 ```
 
 ### 2. Build and Run with Docker
@@ -28,10 +32,13 @@ docker build -t chore-tracker .
 # Create a data directory for persistent storage
 mkdir -p chore_data
 
-# Run the container
+# Run the container (SECRET_KEY and APP_PASSWORD are required)
 docker run -d \
   --name chore-tracker \
   -p 5000:5000 \
+  -e SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
+  -e APP_PASSWORD="choose-a-password" \
+  -e DATABASE_URL=sqlite:////app/data/chore_tracker.db \
   -v $(pwd)/chore_data:/app/data \
   -v $(pwd)/logs:/app/logs \
   --restart unless-stopped \
@@ -62,9 +69,9 @@ chore_tracker_docker/
 - Easy backup and restore by copying the `chore_data` directory
 
 ### Health Monitoring
-- Built-in health checks every 30 seconds
+- Built-in health checks every 30 seconds against `/healthz` (no login required)
 - Automatic restart on failure
-- Health status available at `/health` endpoint
+- Health status available at `http://localhost:5000/healthz` (returns `{"status":"ok"}`)
 
 ### Production Ready
 - Environment variable configuration
@@ -78,11 +85,13 @@ chore_tracker_docker/
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FLASK_ENV` | `production` | Flask environment |
-| `FLASK_DEBUG` | `False` | Enable debug mode |
-| `DATABASE_URL` | `sqlite:///data/chore_tracker.db` | Database connection string |
-| `FLASK_RUN_HOST` | `0.0.0.0` | Host to bind to |
-| `FLASK_RUN_PORT` | `5000` | Port to bind to |
+| `SECRET_KEY` | — (required) | Signs session cookies; generate with `python3 -c "import secrets; print(secrets.token_hex(32))"` |
+| `APP_PASSWORD` | — (required) | Shared login password for the web UI |
+| `FLASK_DEBUG` | `False` | Enable debug mode — never in production |
+| `DATABASE_URL` | `sqlite:////app/data/chore_tracker.db` | Database connection string (use an absolute path) |
+| `SESSION_COOKIE_SECURE` | `False` | `true` only when serving over HTTPS |
+| `FLASK_RUN_HOST` | `0.0.0.0` | Host to bind to (local dev only) |
+| `FLASK_RUN_PORT` | `5000` | Port to bind to (local dev only) |
 
 ### Custom Configuration
 
@@ -90,8 +99,10 @@ You can override any setting by creating a `.env` file:
 
 ```bash
 # .env file
-FLASK_DEBUG=True
-DATABASE_URL=sqlite:///data/chore_tracker.db
+SECRET_KEY=generate-a-random-value
+APP_PASSWORD=your-household-password
+FLASK_DEBUG=False
+DATABASE_URL=sqlite:////app/data/chore_tracker.db
 ```
 
 ## Management Commands
@@ -176,14 +187,16 @@ docker-compose up -d
 ```
 
 ### Health Check Failing
-- Ensure the application is accessible at `http://localhost:5000`
-- Check that curl is available in the container
+- Probe manually: `curl http://localhost:5000/healthz` (returns `{"status":"ok"}`, no login needed)
+- The healthcheck uses Python's `urllib` — `curl` is not installed in the image (that's intentional)
+- Check `docker compose logs chore-tracker` for startup errors (`SECRET_KEY`/`APP_PASSWORD` missing, DB not writable)
 - Verify network connectivity
 
 ## Security Notes
 
-- Change the `SECRET_KEY` in `config.py` for production use
-- Consider using HTTPS in production
+- `SECRET_KEY` and `APP_PASSWORD` are required environment variables — the app refuses to start without them; `deploy.sh` generates both into `.env`
+- The web UI sits behind a shared-password login; every POST form is CSRF-protected and rate-limited
+- Consider using HTTPS in production (then set `SESSION_COOKIE_SECURE=true`)
 - The database file contains no sensitive information, but restrict access as needed
 - Regularly backup your database
 
@@ -204,7 +217,7 @@ docker-compose up -d
 
 If you encounter issues:
 
-1. Check the logs: `docker-compose logs -f`
-2. Verify the health check: `curl http://localhost:5000/`
+1. Check the logs: `docker compose logs -f`
+2. Verify the health check: `curl http://localhost:5000/healthz`
 3. Ensure proper file permissions on the `chore_data` directory
 4. Check Docker version compatibility (requires Docker 18.09+)
