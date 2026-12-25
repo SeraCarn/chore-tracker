@@ -39,7 +39,7 @@ A web application that helps track household chores and rewards completed chores
 
 ### Backend
 - **Framework**: Flask 3.1 (Python 3.12 in the container)
-- **Server**: gunicorn (WSGI entrypoint `wsgi.py`), 2 workers × 2 threads
+- **Server**: gunicorn (WSGI entrypoint `wsgi.py`), 1 worker × 4 threads, running as uid 1000 in the container
 - **Database**: SQLite with SQLAlchemy ORM (Flask-SQLAlchemy); container DB at `/app/data/chore_tracker.db`
 - **Templates**: Jinja2
 - **Configuration**: environment variables (`SECRET_KEY`, `APP_PASSWORD`, `DATABASE_URL`, `FLASK_DEBUG`, `POINTS_PER_MINUTE`, `DAILY_BONUS_POINTS`, `SESSION_COOKIE_SECURE`) — see `.env.example`

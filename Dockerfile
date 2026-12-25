@@ -16,8 +16,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY chore_tracker/ ./chore_tracker/
 COPY wsgi.py ./
 
-# Create directory for database
-RUN mkdir -p /app/data
+# Run as an unprivileged user (uid 1000 by default, same as the deploy user on a
+# typical Linux host). docker-compose overrides this with CONTAINER_UID/GID so
+# the files the app creates in chore_data/ stay owned by the host user.
+RUN useradd --create-home --uid 1000 appuser \
+    && mkdir -p /app/data \
+    && chown -R appuser:appuser /app
+USER appuser
 
 # Expose port
 EXPOSE 5000
@@ -32,6 +37,10 @@ ENV PYTHONPATH=/app
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz')" || exit 1
 
-# Start command — gunicorn; --preload runs the import-time db.create_all()/seed
-# once in the master process instead of racing across workers.
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--threads", "2", "--preload", "--access-logfile", "-", "--error-logfile", "-", "wsgi:app"]
+# Start command — gunicorn.
+# * one worker, four threads: Flask-Limiter's counters are per process, so a
+#   single worker makes the configured rate limits exact, and SQLite gets a
+#   single writer instead of two competing ones (#12).
+# * --preload runs init_db() once in the master process.
+# * --no-control-socket: the control socket lives under $HOME; we do not use it.
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "4", "--preload", "--no-control-socket", "--access-logfile", "-", "--error-logfile", "-", "wsgi:app"]

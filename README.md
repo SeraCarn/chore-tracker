@@ -40,7 +40,7 @@ docker compose ps             # should show (healthy)
 docker compose logs -f
 ```
 
-The container runs `gunicorn` (2 workers) on port 5000, exposes `/healthz` for the Docker health check, and keeps its SQLite database at `/app/data/chore_tracker.db` → the `chore_data/` folder on the host.
+The container runs `gunicorn` (1 worker × 4 threads) on port 5000 as an unprivileged user (uid 1000 by default, matching the deploy user so files in `chore_data/` stay yours), exposes `/healthz` for the Docker health check, and keeps its SQLite database at `/app/data/chore_tracker.db` → the `chore_data/` folder on the host.
 
 Stop with `docker compose down`; `./cleanup.sh` stops it and optionally removes images and data.
 
@@ -64,7 +64,7 @@ python app.py                 # Flask dev server → http://localhost:5000
 For anything beyond local hacking, use the Docker path or run the WSGI entrypoint directly:
 
 ```bash
-gunicorn --bind 0.0.0.0:5000 --workers 2 --threads 2 --preload wsgi:app
+gunicorn --bind 0.0.0.0:5000 --workers 1 --threads 4 --preload wsgi:app
 ```
 
 ## Configuration
@@ -155,6 +155,7 @@ bonus, the login/CSRF gate, schema migrations, error pages and the static assets
   demand: `docker compose exec chore-tracker flask --app wsgi init-db` / `flask --app wsgi init-db`.
 - **Backups**: `./backup_db.sh` writes a timestamped copy of the database to `backups/` (SQLite
   online backup API, keeps the newest 20).
+- **Background sweeper**: a daemon thread closes expired gaming sessions every 30 s (reads never write).
 - **Logs**: one line per event on stderr — `docker compose logs -f`; a failed login logs a warning
   with the client address, unhandled errors log a traceback.
 - **Assets**: Bootstrap 5.1.3 and Font Awesome 6.0.0 are vendored under

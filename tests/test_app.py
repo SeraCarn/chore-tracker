@@ -10,6 +10,7 @@ app — the real database is never touched.
 """
 
 import os
+import re
 import tempfile
 import unittest
 import urllib.parse
@@ -157,7 +158,23 @@ class PointsEconomyTests(Base):
         self.end(session_id)  # second end is a no-op
         self.assertEqual(self.points()["available_points"], 80)
 
-    def test_session_expires_at_booked_time_without_refund(self):
+    def test_expired_session_reads_as_ended_without_a_write(self):
+        # #14: a GET must not need to write to be correct
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        self.start(5)
+        self.advance(minutes=7)
+
+        self.assertEqual(self.points()["available_points"], 50)  # no refund on expiry
+        page = self.client.get("/gaming").get_data(as_text=True)
+        self.assertNotIn("minutes left", page)
+        self.assertNotIn("End Gaming Session", page)
+        self.assertIn("No active gaming session", self.client.get("/").get_data(as_text=True))
+        with app.app_context():
+            # the row has not been swept yet — the GET did not write
+            self.assertTrue(GamingSession.query.one().is_active)
+
+    def test_sweeper_finalises_expired_sessions(self):
         chore_id = self.add_chore(points=100)
         self.complete(chore_id)
         self.start(5)
@@ -165,15 +182,28 @@ class PointsEconomyTests(Base):
             started_at = GamingSession.query.filter_by(is_active=True).one().started_at
 
         self.advance(minutes=7)
-        summary = self.points()  # triggers finalize
-        self.assertEqual(summary["available_points"], 50)
-
         with app.app_context():
+            from chore_tracker.app import finalize_gaming_sessions
+            self.assertEqual(finalize_gaming_sessions(), 1)
+
             session = GamingSession.query.one()
             self.assertFalse(session.is_active)
             self.assertEqual(session.ended_at, started_at + timedelta(minutes=5))
             self.assertEqual(session.points_refunded, 0)
             self.assertEqual(session.remaining_minutes, 0)
+
+        self.assertEqual(self.points()["available_points"], 50)
+
+    def test_starting_a_session_after_expiry_is_allowed(self):
+        chore_id = self.add_chore(points=100)
+        self.complete(chore_id)
+        self.start(5)                # 50 points charged, 50 left
+        self.advance(minutes=7)      # session expired, not yet swept
+        self.start(1)                # start_gaming finalises the expired one first
+        with app.app_context():
+            active = GamingSession.query.filter_by(is_active=True).all()
+            self.assertEqual(len(active), 1)
+            self.assertEqual(active[0].duration_minutes, 1)
 
     def test_zero_rate_does_not_crash_any_page(self):
         self.settings(points_per_minute=0)
@@ -250,8 +280,6 @@ class ChoreLifecycleTests(Base):
         chore_id = self.add_chore(points=100)
         self.complete(chore_id)
         self.start(5)                            # 50 points already spent
-        self.advance(minutes=10)                 # let the session finish
-        self.client.get("/api/points")           # triggers finalize
         self.client.post("/delete_chore/%d" % chore_id)  # wipes the earned history
         self.assertEqual(self.points()["available_points"], 0)
 
@@ -554,6 +582,16 @@ class TemplateLayoutTests(Base):
         admin_html = self.client.get("/admin").get_data(as_text=True)
         self.assertIn("modal-dialog-scrollable", admin_html)
         self.assertIn("modal-dialog-scrollable", self.client.get("/chores").get_data(as_text=True))
+
+    def test_completion_title_uses_accent_colour_and_list_items_are_light(self):
+        # #10: Bootstrap light theme paints .list-group-item #212529 (dark on dark)
+        chore_id = self.add_chore(name="Visible quest", points=5)
+        self.complete(chore_id)
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('class="mb-1 text-glow">Visible quest</h6>', html)
+        rule = re.search(r"\.list-group-item\s*\{([^}]*)\}", html)
+        self.assertIsNotNone(rule, "no .list-group-item rule found")
+        self.assertRegex(rule.group(1), r"color:\s*#ffffff")
 
     def test_singular_plural_copy_on_dashboard(self):
         chore_id = self.add_chore(points=5)

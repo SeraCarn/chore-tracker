@@ -2,6 +2,8 @@ import hmac
 import logging
 import math
 import os
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -412,8 +414,9 @@ def used_minutes_between(started_at, ended_at, cap):
 def finalize_gaming_sessions(now=None):
     """Close active sessions whose booked time has fully elapsed.
 
-    Called from every page that shows session state, so a session that runs to
-    its full length flips to inactive without anyone pressing the button.
+    This is a *write*: it is called from mutations (starting/ending a session)
+    and from the background sweeper — never from a GET handler, so reads stay
+    side-effect free (#14).
     """
     now = now or utcnow()
     expired = 0
@@ -430,6 +433,42 @@ def finalize_gaming_sessions(now=None):
     if expired:
         db.session.commit()
     return expired
+
+
+def active_gaming_session(now=None):
+    """The session that is still running, or None.
+
+    A session whose booked time has elapsed counts as ended even if the row has
+    not been swept yet — so a GET can be correct without having to write.
+    """
+    now = now or utcnow()
+    for gaming_session in GamingSession.query.filter_by(is_active=True).all():
+        ends_at = gaming_session.ends_at
+        if ends_at is None or now < ends_at:
+            return gaming_session
+    return None
+
+
+def start_session_sweeper(interval=30):
+    """Background thread that persists expired-session finalisation every ``interval`` s.
+
+    Safe with the single gunicorn worker this deployment runs (#12); the update
+    is idempotent, so extra processes would not corrupt anything.
+    """
+    def sweep_forever():
+        while True:
+            time.sleep(interval)
+            try:
+                with app.app_context():
+                    closed = finalize_gaming_sessions()
+                    if closed:
+                        app.logger.info('auto-ended %d expired gaming session(s)', closed)
+            except Exception:  # keep sweeping no matter what
+                app.logger.exception('gaming session sweeper failed')
+
+    thread = threading.Thread(target=sweep_forever, name='gaming-session-sweeper', daemon=True)
+    thread.start()
+    return thread
 
 
 def finish_gaming_session(gaming_session, now=None):
@@ -489,11 +528,10 @@ def logout():
 # Routes
 @app.route('/')
 def index():
-    finalize_gaming_sessions()
     settings = get_settings()
     summary = points_summary(settings)
     recent_completions = ChoreCompletion.query.order_by(ChoreCompletion.completed_at.desc()).limit(10).all()
-    active_session = GamingSession.query.filter_by(is_active=True).first()
+    active_session = active_gaming_session()
     stats = completion_stats()
     return render_template('index.html',
                            total_points=summary['available_points'],
@@ -563,11 +601,10 @@ def claim_daily_bonus():
 
 @app.route('/gaming')
 def gaming():
-    finalize_gaming_sessions()
     summary = points_summary()
     settings = get_settings()
     stats = gaming_stats()
-    active_session = GamingSession.query.filter_by(is_active=True).first()
+    active_session = active_gaming_session()
     recent_sessions = GamingSession.query.filter_by(is_active=False) \
         .order_by(GamingSession.ended_at.desc()).limit(10).all()
     return render_template('gaming.html',
@@ -747,7 +784,6 @@ def healthz():
 
 @app.route('/api/points')
 def api_points():
-    finalize_gaming_sessions()
     summary = points_summary()
     return jsonify({
         'total_points': summary['available_points'],  # legacy key used by the dashboard JS
@@ -794,4 +830,5 @@ if __name__ == '__main__':
     debug = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
 
     init_db()
+    start_session_sweeper()
     app.run(host=host, port=port, debug=debug)

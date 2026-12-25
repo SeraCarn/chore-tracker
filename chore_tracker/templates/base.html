@@ -272,6 +272,9 @@
 
         .list-group-item {
             background: transparent;
+            /* Bootstrap's light theme paints .list-group-item #212529 — on this dark
+               card that made the quest titles unreadable until hovered. */
+            color: #ffffff;
             border: 1px solid rgba(0, 245, 255, 0.2);
             margin-bottom: 8px;
             border-radius: 10px;

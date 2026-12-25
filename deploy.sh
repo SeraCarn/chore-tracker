@@ -64,6 +64,9 @@ SESSION_COOKIE_SECURE=False
 # Local timezone for displayed times and the daily-bonus rollover (e.g. Australia/Sydney)
 TZ=UTC
 LOG_LEVEL=INFO
+# Container runs as this uid/gid so chore_data/ files stay owned by you
+CONTAINER_UID=$(id -u)
+CONTAINER_GID=$(id -g)
 EOF
     chmod 600 .env
     print_status "Environment file created (.env)"

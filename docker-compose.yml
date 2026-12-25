@@ -1,6 +1,9 @@
 services:
   chore-tracker:
     build: .
+    # Run as the host user so chore_data/ files stay host-owned (see deploy.sh,
+    # which writes your uid/gid into .env; defaults to 1000:1000).
+    user: "${CONTAINER_UID:-1000}:${CONTAINER_GID:-1000}"
     ports:
       - "5000:5000"
     volumes:
