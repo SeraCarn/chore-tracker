@@ -192,6 +192,17 @@
             box-shadow: var(--glow-blue);
         }
 
+        /* Bootstrap's light-theme alert text colours are unreadable on the dark
+           alert background above — use light tints of the same hues instead. */
+        .alert-success { color: #8ff0b0; }
+        .alert-danger, .alert-error { color: #ffb3b8; }
+        .alert-info { color: #9ee7ff; }
+        .alert-warning { color: #ffe08a; }
+
+        /* Bootstrap's .text-muted (#6c757d) fails contrast against the dark
+           cards/background — lighten it once for the whole theme. */
+        .text-muted { color: rgba(255, 255, 255, 0.74) !important; }
+
         .text-glow {
             color: var(--neon-blue);
             text-shadow: 0 0 10px var(--neon-blue);
@@ -235,6 +246,23 @@
             border: 2px solid var(--neon-blue);
             border-radius: 15px;
             box-shadow: 0 0 30px rgba(0, 0, 0, 0.5), var(--glow-blue);
+        }
+
+        /* Modals whose body+footer are wrapped in a <form>: the form has to take
+           part in .modal-content's flex column, otherwise .modal-body never
+           shrinks and the footer is pushed below the dialog (off-screen on
+           short viewports). Used by the quest edit / completion dialogs. */
+        .modal-content > form {
+            display: flex;
+            flex-direction: column;
+            flex: 1 1 auto;
+            min-height: 0;
+            max-height: 100%;
+        }
+
+        .modal-content > form > .modal-body {
+            overflow-y: auto;
+            min-height: 0;
         }
 
         .modal-header {
@@ -289,11 +317,8 @@
             font-size: 2.5rem;
             font-weight: bold;
             font-family: 'Orbitron', monospace;
-            background: linear-gradient(135deg, var(--neon-blue), var(--neon-purple));
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
-            text-shadow: 0 0 20px rgba(0, 245, 255, 0.3);
+            color: #ffffff;
+            text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55), 0 0 22px rgba(0, 245, 255, 0.35);
         }
 
         .game-controller-icon {

@@ -78,7 +78,7 @@ All settings are environment variables (see `.env.example`):
 | `FLASK_DEBUG` | `False` | Enables the Werkzeug debugger — never `true` in production. When `true`, `SECRET_KEY` and `APP_PASSWORD` become optional. |
 | `DATABASE_URL` | `sqlite:///<instance>/chore_tracker.db` | Docker: `sqlite:////app/data/chore_tracker.db`. Relative SQLite paths are resolved against the instance directory. |
 | `POINTS_PER_MINUTE` | `10` | Points needed for 1 minute of gaming. |
-| `DAILY_BONUS_POINTS` | `20` | Points granted once per local calendar day on the first dashboard visit (`0` disables it). |
+| `DAILY_BONUS_POINTS` | `20` | Points claimable once per local calendar day from the dashboard (`0` disables it, and the card disappears). |
 | `SESSION_COOKIE_SECURE` | `False` | Set `true` only when serving over HTTPS. |
 | `FLASK_RUN_HOST` / `FLASK_RUN_PORT` | `0.0.0.0` / `5000` | Used by `python app.py`. |
 | `TZ` | system local / `UTC` in Docker | Timezone for displayed times and the daily-bonus rollover (e.g. `Australia/Sydney`). |

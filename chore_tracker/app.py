@@ -289,9 +289,15 @@ def points_summary(settings=None):
     }
 
 
+def bonus_claimed_today():
+    """True when today's daily bonus has already been claimed (local calendar day)."""
+    return DailyBonus.query.filter_by(awarded_on=date.today()).first() is not None
+
+
 def award_daily_bonus():
     """Grant the daily login bonus once per calendar day. Returns points granted.
 
+    Called from the explicit POST /claim_daily_bonus action — never from a GET.
     The date is the server's local date (set TZ to your zone for a sane rollover).
     The unique index on awarded_on makes a duplicate insert harmless if two
     workers race here.
@@ -484,10 +490,8 @@ def logout():
 @app.route('/')
 def index():
     finalize_gaming_sessions()
-    bonus = award_daily_bonus()
-    if bonus:
-        flash(f'Daily bonus: +{bonus} points for signing in today!', 'success')
-    summary = points_summary()
+    settings = get_settings()
+    summary = points_summary(settings)
     recent_completions = ChoreCompletion.query.order_by(ChoreCompletion.completed_at.desc()).limit(10).all()
     active_session = GamingSession.query.filter_by(is_active=True).first()
     stats = completion_stats()
@@ -503,7 +507,9 @@ def index():
                            week_completions=stats['week_completions'],
                            week_points=stats['week_points'],
                            streak_days=stats['streak_days'],
-                           top_chores=top_chores())
+                           top_chores=top_chores(),
+                           daily_bonus_points=settings.daily_bonus_points,
+                           bonus_claimed_today=bonus_claimed_today())
 
 
 @app.route('/chores')
@@ -531,6 +537,27 @@ def complete_chore(chore_id):
     db.session.commit()
 
     flash(f'Great job! You earned {chore.points_value} points for completing "{chore.name}"', 'success')
+    return redirect(url_for('index'))
+
+
+@app.route('/claim_daily_bonus', methods=['POST'])
+@limiter.limit('10 per minute')
+def claim_daily_bonus():
+    """Claim today's login bonus. One claim per local calendar day."""
+    settings = get_settings()
+    try:
+        configured = int(settings.daily_bonus_points or 0)
+    except (TypeError, ValueError):
+        configured = 0
+    if configured <= 0:
+        flash('The daily bonus is disabled.', 'error')
+        return redirect(url_for('index'))
+
+    bonus = award_daily_bonus()
+    if bonus:
+        flash(f'Daily bonus claimed: +{bonus} points!', 'success')
+    else:
+        flash("Today's daily bonus has already been claimed — come back tomorrow.", 'error')
     return redirect(url_for('index'))
 
 

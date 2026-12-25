@@ -286,16 +286,49 @@ class SettingsTests(Base):
             row = UserSettings.query.first()
             self.assertEqual((row.points_per_minute, row.daily_bonus_points), (10, 0))
 
-    def test_daily_bonus_awarded_once_per_day(self):
+    def test_daily_bonus_requires_an_explicit_claim(self):
         self.settings(daily_bonus_points=20)
 
+        # a plain dashboard visit (or a link prefetcher) must not grant the bonus
         self.client.get("/")
+        self.assertEqual(self.points()["available_points"], 0)
+        with app.app_context():
+            self.assertEqual(DailyBonus.query.count(), 0)
+
+        response = self.client.post("/claim_daily_bonus")
+        self.assertEqual(response.status_code, 302)
         self.assertEqual(self.points()["available_points"], 20)
-        self.client.get("/")
-        self.client.get("/")
+
+        # a second claim the same day changes nothing
+        self.client.post("/claim_daily_bonus")
         self.assertEqual(self.points()["available_points"], 20)
         with app.app_context():
             self.assertEqual(DailyBonus.query.count(), 1)
+
+    def test_claim_with_bonus_disabled_is_refused(self):
+        self.settings(daily_bonus_points=0)
+        self.client.post("/claim_daily_bonus")
+        self.assertEqual(self.points()["available_points"], 0)
+        with app.app_context():
+            self.assertEqual(DailyBonus.query.count(), 0)
+
+    def test_dashboard_shows_claim_button_then_claimed_state(self):
+        self.settings(daily_bonus_points=25)
+
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Claim 25 Points", html)
+        self.assertIn('action="/claim_daily_bonus"', html)
+        self.assertNotIn("Claimed today", html)
+
+        self.client.post("/claim_daily_bonus")
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Claimed today", html)
+        self.assertNotIn("Claim 25 Points", html)
+
+    def test_bonus_card_hidden_when_disabled(self):
+        self.settings(daily_bonus_points=0)
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertNotIn('action="/claim_daily_bonus"', html)
 
     def test_saved_rate_is_used_for_new_sessions(self):
         chore_id = self.add_chore(points=50)
@@ -476,6 +509,60 @@ class StaticAssetTests(Base):
         self.assertNotIn("cdnjs.cloudflare.com", html)
         self.assertIn("/static/vendor/bootstrap/css/bootstrap.min.css", html)
         self.assertIn("/static/vendor/fontawesome/css/all.min.css", html)
+
+
+class TemplateLayoutTests(Base):
+    """Structural checks for markup that only breaks in a browser."""
+
+    @staticmethod
+    def _modals_nested_in_card(html):
+        from html.parser import HTMLParser
+
+        class Collector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.stack = []
+                self.in_card = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag != "div":
+                    return
+                classes = (dict(attrs).get("class") or "").split()
+                if "modal" in classes:
+                    self.in_card.append(any("card" in cls for cls in self.stack))
+                self.stack.append(classes)
+
+            def handle_endtag(self, tag):
+                if tag == "div" and self.stack:
+                    self.stack.pop()
+
+        collector = Collector()
+        collector.feed(html)
+        return collector.in_card
+
+    def test_admin_edit_modals_are_outside_cards(self):
+        # A .modal inside a .card is clipped by the card's overflow:hidden and
+        # stops receiving clicks (issue #9).
+        self.add_chore(name="Layout probe")
+        html = self.client.get("/admin").get_data(as_text=True)
+        flags = self._modals_nested_in_card(html)
+        self.assertTrue(flags, "no modal found on the admin page")
+        self.assertFalse(any(flags), "a .modal is nested inside a .card")
+
+    def test_modal_dialogs_are_scrollable(self):
+        self.add_chore(name="Scroll probe")  # the edit modals only render when there are chores
+        admin_html = self.client.get("/admin").get_data(as_text=True)
+        self.assertIn("modal-dialog-scrollable", admin_html)
+        self.assertIn("modal-dialog-scrollable", self.client.get("/chores").get_data(as_text=True))
+
+    def test_singular_plural_copy_on_dashboard(self):
+        chore_id = self.add_chore(points=5)
+        self.complete(chore_id)
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("1 completion<", html)
+        self.assertNotIn("1 completions", html)
+        self.assertIn("quest in the last 7 days", html)
+        self.assertNotIn("quests in the last 7 days", html)
 
 
 class MigrationTests(unittest.TestCase):

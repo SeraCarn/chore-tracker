@@ -51,7 +51,7 @@ Visit: http://localhost:5000 — every page asks for the password first.
 
 ### Settings
 - **Points per Minute**: Admin → System Settings, saved to the database
-- **Daily Bonus**: points granted once per day on the first dashboard visit (0 disables)
+- **Daily Bonus**: claimed from the dashboard once per day (0 disables)
 
 ## 💡 Tips
 

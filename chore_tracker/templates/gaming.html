@@ -212,7 +212,7 @@
                 {% if daily_bonus_points and daily_bonus_points > 0 %}
                 <div class="alert alert-info bg-dark border-info text-light mb-0 mt-3">
                     <i class="fas fa-gift me-2"></i>
-                    <strong>Daily bonus:</strong> +{{ daily_bonus_points }} points once a day on your first visit.
+                    <strong>Daily bonus:</strong> +{{ daily_bonus_points }} points once a day — claim it on the dashboard.
                 </div>
                 {% endif %}
             </div>
@@ -247,13 +247,17 @@ document.addEventListener('DOMContentLoaded', function() {
         }, 200);
     });
     
-    // Disable button if no minutes available
+    // Disable everything when there are no minutes to spend; otherwise enable
+    // Start for the slider's default value (the button ships disabled and used
+    // to stay disabled until the slider was moved).
     if (maxValue <= 0) {
         startButton.disabled = true;
         slider.disabled = true;
         slider.value = 0;
         valueDisplay.textContent = '0 minutes (No points available)';
         costDisplay.textContent = '0 points';
+    } else {
+        startButton.disabled = parseInt(slider.value || '0', 10) === 0;
     }
     
     // Add some gaming effects

@@ -46,11 +46,11 @@
             <div class="card-body d-flex flex-wrap justify-content-around text-center">
                 <div class="px-3 py-2">
                     <h4 class="text-glow mb-0">{{ week_completions }}</h4>
-                    <small class="text-muted">quests in the last 7 days</small>
+                    <small class="text-muted">quest{{ '' if week_completions == 1 else 's' }} in the last 7 days</small>
                 </div>
                 <div class="px-3 py-2">
                     <h4 class="text-glow mb-0">{{ week_points }}</h4>
-                    <small class="text-muted">points earned in the last 7 days</small>
+                    <small class="text-muted">point{{ '' if week_points == 1 else 's' }} earned in the last 7 days</small>
                 </div>
                 <div class="px-3 py-2">
                     <h4 class="text-glow mb-0">{{ streak_days }}</h4>
@@ -68,7 +68,7 @@
                 <h4 class="mb-0">
                     <i class="fas fa-history me-2 text-glow"></i>Recent Quest Completions
                 </h4>
-                <div class="badge bg-primary">{{ recent_completions|length }} completions</div>
+                <div class="badge bg-primary">{{ recent_completions|length }} completion{{ '' if recent_completions|length == 1 else 's' }}</div>
             </div>
             <div class="card-body">
                 {% if recent_completions %}
@@ -193,6 +193,7 @@
         </div>
 
         <!-- Daily Bonus Section -->
+        {% if daily_bonus_points and daily_bonus_points > 0 %}
         <div class="card mt-3">
             <div class="card-header bg-warning text-dark">
                 <h6 class="mb-0">
@@ -203,12 +204,25 @@
                 <div class="game-controller-icon mb-2">
                     <i class="fas fa-calendar-day"></i>
                 </div>
-                <p class="mb-2">Login daily for bonus points!</p>
-                <button class="btn btn-warning btn-sm">
-                    <i class="fas fa-gift me-1"></i> Claim 20 Points
-                </button>
+                {% if bonus_claimed_today %}
+                    <p class="mb-2 text-success">
+                        <i class="fas fa-check-circle me-1"></i>Claimed today — come back tomorrow!
+                    </p>
+                    <button class="btn btn-success btn-sm" disabled>
+                        <i class="fas fa-check me-1"></i> Claimed
+                    </button>
+                {% else %}
+                    <p class="mb-2">Log in daily for {{ daily_bonus_points }} bonus points!</p>
+                    <form action="{{ url_for('claim_daily_bonus') }}" method="post" class="d-inline">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-warning btn-sm">
+                            <i class="fas fa-gift me-1"></i> Claim {{ daily_bonus_points }} Points
+                        </button>
+                    </form>
+                {% endif %}
             </div>
         </div>
+        {% endif %}
     </div>
 </div>
 

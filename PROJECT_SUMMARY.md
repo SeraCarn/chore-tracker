@@ -18,7 +18,7 @@ A web application that helps track household chores and rewards completed chores
 - **Availability**: points → minutes at `POINTS_PER_MINUTE` (default 10 points per minute)
 - **Session History**: recent ended sessions are listed on the Gaming page
 
-- **Daily bonus**: points granted once per calendar day on the first dashboard visit (configurable, 0 disables)
+- **Daily bonus**: claimed with a button on the dashboard, once per calendar day (configurable, 0 disables)
 
 ### Dashboard & Progress
 - **Total Points** and **Available Gaming Time** cards
